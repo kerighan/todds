@@ -94,3 +94,11 @@ def test_fit_with_uncopyable_embedder(synthetic_corpus, embedder):
 
     res = TopicModel(embedding=Locked(), **BASE).fit(texts)
     assert "embedding" not in res.params
+
+
+def test_degenerate_corpora_do_not_crash(embedder):
+    # no usable vocabulary (digits only), and a corpus smaller than a topic
+    res = TopicModel(embedding=embedder, verbose=False).fit([f"{i} {i + 1} {i + 2}" for i in range(40)])
+    assert len(res.doc_topics) == 40
+    res = TopicModel(embedding=embedder, verbose=False).fit(["apple banana fruit", "goal match team"])
+    assert (res.doc_topics == -1).all() and len(res.topics) == 1

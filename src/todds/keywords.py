@@ -88,7 +88,8 @@ def extract_keywords(
         return []
     S = specificity(groups, doc_word)
     if banned:
-        bad = np.array([w in banned or w.isdigit() for w in vocab])
+        bad = np.fromiter((w in banned or w.isdigit() for w in vocab), dtype=bool,
+                          count=len(vocab))
         S[:, bad] = 0.0
     npmi = _NPMI(cooc, counts)
     sizes = np.array([len(g) for g in groups])

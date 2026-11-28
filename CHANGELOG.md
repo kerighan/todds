@@ -15,6 +15,10 @@ probabilities and keywords on the regression corpora).
   `membership=None` disables the filter (`membership_alpha=None` no longer does).
 - **Dependencies**: `igraph` is required; `networkx`, `nltk`, `tiktoken` are no longer
   installed by default (extras `stem`, `large`); new extras `local`, `multilingual`, `eval`.
+- **Fixes**: a corpus with an empty vocabulary (digits only) crashed the keyword
+  extraction; an edgeless document graph produced a non-finite resolution grid.
+- **Packaging**: sdist and wheel checked with twine and installed in a clean environment;
+  GitHub workflows for tests and for publishing to PyPI; `docs/RELEASING.md`.
 - **Repository**: results moved to `results/`, research notes to `docs/research-notes.md`,
   scripts written for 0.2-0.4 to `evaluation/legacy/` (not maintained), LLM judges to
   `evaluation/judge.py`.

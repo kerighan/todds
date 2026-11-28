@@ -1,4 +1,8 @@
-"""Calibrated membership filter (leave-one-corpus-out coefficients), judged afresh, vs BERTopic at equal coverage."""
+"""Coverage / precision frontier: todds at several probability thresholds (leave-one-corpus-out
+coefficients) and BERTopic thinned by its HDBSCAN probabilities, batched decision judge.
+
+    OPENROUTER_API_KEY=... python -m evaluation.pareto_eval <time budget in s>
+"""
 import sys, os, json, time, warnings; warnings.filterwarnings("ignore")
 sys.path.insert(0, "src"); sys.path.insert(0, ".")
 import numpy as np, pandas as pd, scipy.sparse as sp
@@ -11,9 +15,10 @@ from evaluation.harness import CachedDocEmbedding
 from evaluation.benchmark import judge_run, run_bertopic
 from todds import TopicModel
 from todds.membership import neighbour_agreement
-H = os.environ["HOME"] + "/work/"; C = H + "bcache/"; KEY = os.environ["OPENROUTER_API_KEY"]
+C = os.environ.get("TODDS_BENCH_CACHE", ".bench_cache") + "/"   # embeddings X_{corpus}_{n}_{seed}.npy written by evaluation.benchmark
+KEY = os.environ["OPENROUTER_API_KEY"]
 COLS = ["conf", "ppr", "nt", "kw_bm25", "r_ex", "persist", "t_kwcov", "t_ppr", "t_nt"]
-D = pd.read_csv(H + "feat_all.csv")
+D = pd.read_csv("results/membership_features.csv")
 def features(m, r):
     y = r.doc_topics; kw = list(r.topics.loc[r.topics.topic >= 0, "keywords"]); n = len(y); K = y.max() + 1; yy = np.maximum(y, 0); ar = np.arange(n); a = y >= 0
     E = normalize(r.embeddings); M = sp.csr_matrix((np.ones(a.sum()), (y[a], np.flatnonzero(a))), shape=(K, n)); own = (E @ normalize(M @ E).T)[ar, yy]
@@ -33,7 +38,7 @@ def features(m, r):
 def cut(y, keep, min_size=5):
     y = np.where(keep, y, -1); sz = np.bincount(y[y >= 0], minlength=y.max() + 1); y = np.where((y >= 0) & (sz[np.maximum(y, 0)] < min_size), -1, y)
     ids = np.unique(y[y >= 0]); remap = -np.ones(y.max() + 2, int); remap[ids] = np.arange(len(ids)); return remap[y], ids
-budget = float(sys.argv[1]); t0 = time.time(); path = H + "par2.jsonl"
+budget = float(sys.argv[1]); t0 = time.time(); path = "results/pareto.jsonl"
 done = {(r["dataset"], r["seed"], r["tag"]) for r in map(json.loads, open(path))} if os.path.exists(path) else set(); out = open(path, "a")
 TAGS = ["t20", "t33", "t65", "t80", "b_def", "b45", "b60"]
 def J(y, kw, name, seed, tag, ds, X, **extra):

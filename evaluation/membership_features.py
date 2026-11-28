@@ -1,4 +1,11 @@
-"""Per-document features + D1.2 verdicts (kw5) on unfiltered todds partitions."""
+"""Per-document features and judge verdicts on unfiltered todds partitions: the training set of
+the calibrated membership model (todds.membership.MEMBERSHIP_WEIGHTS).
+
+    OPENROUTER_API_KEY=... python -m evaluation.membership_features <time budget in s>
+
+Writes one .npz per run in the cache, then results/membership_features.csv once all 21 runs
+are done. evaluation.membership_learn fits and validates the model from that table.
+"""
 import sys, os, time, warnings; warnings.filterwarnings("ignore")
 sys.path.insert(0, "src"); sys.path.insert(0, ".")
 import numpy as np, scipy.sparse as sp
@@ -9,7 +16,8 @@ from evaluation.harness import CachedDocEmbedding
 from evaluation.benchmark import judge_run
 from todds import TopicModel
 from todds.membership import neighbour_agreement
-H = os.environ["HOME"] + "/work/"; C = H + "bcache/"; O = H + "feat/"; os.makedirs(O, exist_ok=True)
+C = os.environ.get("TODDS_BENCH_CACHE", ".bench_cache") + "/"   # embeddings X_{corpus}_{n}_{seed}.npy written by evaluation.benchmark
+O = C + "features/"; os.makedirs(O, exist_ok=True)
 budget = float(sys.argv[1]); t0 = time.time()
 def wrank(v, y):   # within-topic rank in [0, 1]
     o = np.zeros(len(v))
@@ -57,3 +65,10 @@ for seed in (0, 1, 2):
         np.savez(f, d=d, ok=np.array([ver[i][0] for i in d]), prob=np.array([ver[i][1] for i in d]), y=y[d], F=np.column_stack([F[k][d] for k in names]), names=names, signif_raw=r.doc_significance[d])
         print(name, seed, len(d), round(float(np.mean([ver[i][0] for i in d])), 3), flush=True)
 print("done")
+import glob, pandas as pd
+rows = []
+for f in sorted(glob.glob(O + "*.npz")):
+    z = np.load(f, allow_pickle=True); name, seed = os.path.basename(f)[:-4].rsplit("_", 1)
+    df = pd.DataFrame(z["F"], columns=list(z["names"])); df["ok"] = z["ok"]; df["prob"] = z["prob"]
+    df["corpus"] = name; df["run"] = name + seed; df["signif_raw"] = z["signif_raw"]; rows.append(df)
+pd.concat(rows, ignore_index=True).to_csv("results/membership_features.csv", index=False)

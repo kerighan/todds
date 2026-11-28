@@ -1,9 +1,13 @@
-import os, numpy as np, pandas as pd, warnings; warnings.filterwarnings("ignore")
+"""Fit and validate (leave one corpus out) the calibrated membership model.
+
+    python -m evaluation.membership_learn
+"""
+import numpy as np, pandas as pd, warnings; warnings.filterwarnings("ignore")
 from sklearn.metrics import roc_auc_score
 from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import StandardScaler
 from sklearn.pipeline import make_pipeline
-D = pd.read_csv(os.environ["HOME"] + "/work/feat_all.csv")
+D = pd.read_csv("results/membership_features.csv")
 def run_auc(s): return np.mean([roc_auc_score(g.ok, s[g.index]) for _, g in D.groupby("run")])
 def loco(cols, C=0.3):
     s = pd.Series(0.0, index=D.index)

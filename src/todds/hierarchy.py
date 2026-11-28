@@ -211,6 +211,8 @@ def stability_clustering(A: sp.spmatrix, min_size: int = 10, gamma_min: float | 
         gamma_min = 0.5 * A.sum() / max(n * (n - 1), 1)
     if gamma_max is None:
         gamma_max = float(A.data.max()) if A.nnz else 1.0
+    gamma_min = max(float(gamma_min), 1e-12)          # edgeless graph: keep the grid finite
+    gamma_max = max(float(gamma_max), 2.0 * gamma_min)
     if build == "divisive":
         import random
 

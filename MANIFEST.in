@@ -1,0 +1,6 @@
+include LICENSE CHANGELOG.md README.md
+prune results
+prune paper
+prune docs
+prune evaluation
+prune tests

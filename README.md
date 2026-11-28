@@ -77,10 +77,12 @@ settings. Precision is the share of documents an LLM judge (Liquid D1.2-Ultra) a
 belonging to their topic, given its keywords and five central documents. For todds the
 filter coefficients are fitted **without the corpus under test**.
 
-| | outliers | judged precision | keyword NPMI | time (2,000 docs) |
-|---|---:|---:|---:|---:|
-| **todds** | 24 % | **0.778** | **0.25** | **1.0 s** |
-| BERTopic | 21 % | 0.734 | 0.14 | 3.0 s |
+| | topics | outliers | judged precision | keyword NPMI | time |
+|---|---:|---:|---:|---:|---:|
+| **todds** | 38 | 24 % | **0.778** | **0.25** | **1.1 s** |
+| BERTopic | 39 | 21 % | 0.734 | 0.14 | 3.1 s |
+
+Time is for 2,000 documents with the embeddings already computed (2 cores, warm start).
 
 - At equal coverage the precision gap is +0.034 (standard error 0.013, six corpora of seven).
 - Tightening the threshold moves todds along a better frontier than thinning BERTopic by
@@ -92,7 +94,7 @@ filter coefficients are fitted **without the corpus under test**.
 Caveats: one judge, 2,000-document samples, defaults tuned on these seven corpora (the full
 18,000-document 20 Newsgroups is the only independent check so far). Details, protocols and
 everything that did not work are in [`docs/research-notes.md`](docs/research-notes.md);
-raw results are in `results/`.
+raw results are in `results/`, indexed in [`results/README.md`](results/README.md).
 
 ## Repository
 
