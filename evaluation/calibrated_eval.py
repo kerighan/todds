@@ -40,7 +40,7 @@ for seed in (0, 1, 2):
         if (name, seed) in done: continue
         if time.time() - t0 > budget: print("budget"); sys.exit()
         ds = load_benchmark(name, 2000, seed); X = np.load(C + f"X_{name}_{len(ds.texts)}_{seed}.npy")
-        m = TopicModel(embedding=CachedDocEmbedding(None, ds.texts, X), lang=ds.lang, seed=seed, verbose=False, membership_alpha=None); r = m.fit(ds.texts); y0 = r.doc_topics
+        m = TopicModel(embedding=CachedDocEmbedding(None, ds.texts, X), lang=ds.lang, seed=seed, verbose=False, membership=None); r = m.fit(ds.texts); y0 = r.doc_topics
         tr = D.corpus != name; lr = make_pipeline(StandardScaler(), LogisticRegression(C=0.3, max_iter=500)).fit(D.loc[tr, COLS], D.loc[tr, "ok"])
         p = lr.predict_proba(features(m, r))[:, 1]; p[y0 < 0] = 0
         yb, kwb, pb = run_bertopic(ds.texts, X, ds.lang, seed); out_b = float((yb < 0).mean())

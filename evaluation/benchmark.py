@@ -9,8 +9,7 @@ stops cleanly so the benchmark can be run in slices.
 
 Models (all on the same document embeddings):
   todds            default: hierarchical stability selection + adaptive membership filter
-  todds-nofilter   same without the membership filter (membership_alpha=None)
-  todds-K          flat mode forced to K = number of gold classes
+  todds-nofilter   same without the membership filter (membership=None)
   bertopic         BERTopic defaults (UMAP + HDBSCAN + c-TF-IDF) + stop words
   bertopic-kmeans  BERTopic with k-means (K = gold classes) instead of HDBSCAN: no outliers
   lda              sklearn LDA with K = gold classes
@@ -38,7 +37,7 @@ from todds.preprocessing import get_stopwords, preprocess
 from .datasets import BENCHMARK_DATASETS, load_benchmark
 from .harness import CachedDocEmbedding
 
-MODELS = ("todds", "todds-nofilter", "todds-K", "bertopic", "bertopic-kmeans", "lda")
+MODELS = ("todds", "todds-nofilter", "bertopic", "bertopic-kmeans", "lda")
 
 
 # ------------------------------------------------------------------------ models
@@ -49,9 +48,8 @@ def _relabel(y):
     return np.where(y >= 0, np.searchsorted(ids, np.maximum(y, 0)), -1), ids
 
 
-def run_todds(texts, emb, lang, seed, k=None, **extra):
-    kw = dict(nr_topics=k, min_topic_size=5) if k else dict(extra)
-    r = TopicModel(embedding=emb, lang=lang, seed=seed, verbose=False, **kw).fit(texts)
+def run_todds(texts, emb, lang, seed, **extra):
+    r = TopicModel(embedding=emb, lang=lang, seed=seed, verbose=False, **extra).fit(texts)
     keywords = list(r.topics.loc[r.topics.topic >= 0, "keywords"])
     return r.doc_topics, keywords, r.doc_scores
 
@@ -99,7 +97,7 @@ def judge_run(texts, X, y, keywords, n, seed, model, api_key, protocol="kw3", wi
     protocol: "kw3" keywords + 3 central documents (historical); "docs5" five central
     documents, no keywords; "kw5" five central documents + keywords. With the last two the
     candidate is never one of its own representatives."""
-    from .membership_eval import PROMPT, PROMPT_DOCS, _clean, judge
+    from .judge import PROMPT, PROMPT_DOCS, _clean, judge
     inl = np.flatnonzero(y >= 0)
     docs = np.random.default_rng(seed).choice(inl, size=min(n, len(inl)), replace=False)
     n_rep = 3 if protocol == "kw3" else 5
@@ -109,7 +107,7 @@ def judge_run(texts, X, y, keywords, n, seed, model, api_key, protocol="kw3", wi
         reps[t] = g[np.argsort(-(X[g] @ X[g].mean(axis=0)))[:n_rep + 1]]
     if batch > 1 and model.startswith("liquid/d") and protocol != "kw3":
         # decision models: several candidates of one topic per request
-        from .membership_eval import judge_decision_batched
+        from .judge import judge_decision_batched
         blocks, index = [], []
         for t in np.unique(y[docs]):
             ds_t = docs[y[docs] == t]
@@ -151,7 +149,7 @@ def main(argv=None):
     p.add_argument("--embedding", default="openai:text-embedding-3-large:512")
     p.add_argument("--judge", type=int, default=0, help="LLM-judged inliers per run")
     p.add_argument("--judge-model", default="anthropic/claude-haiku-5.5")
-    p.add_argument("--out", default="results_benchmark.jsonl")
+    p.add_argument("--out", default="results/benchmark.jsonl")
     p.add_argument("--cache", default=".bench_cache")
     p.add_argument("--time-budget", type=float, default=None, help="seconds")
     p.add_argument("--summarize", action="store_true")
@@ -194,9 +192,7 @@ def main(argv=None):
                 if model == "todds":
                     y, kws, score = run_todds(texts, emb, lang, seed)
                 elif model == "todds-nofilter":
-                    y, kws, score = run_todds(texts, emb, lang, seed, membership_alpha=None)
-                elif model == "todds-K":
-                    y, kws, score = run_todds(texts, emb, lang, seed, k=k_gold)
+                    y, kws, score = run_todds(texts, emb, lang, seed, membership=None)
                 elif model == "bertopic":
                     y, kws, score = run_bertopic(texts, X, lang, seed)
                 elif model == "bertopic-kmeans":
@@ -267,7 +263,7 @@ def summarize(out: str, cache: Path):
                         "diversity", "homogeneity", "ari", "nmi", "ari_inliers", "nmi_inliers",
                         "runtime"]
             if c in df]
-    order = ["todds", "todds-nofilter", "todds@cov", "bertopic", "todds-K", "bertopic-kmeans",
+    order = ["todds", "todds-nofilter", "todds@cov", "bertopic", "bertopic-kmeans",
              "lda"]
     mean = df.groupby(["dataset", "model"])[cols].mean()
     pd.set_option("display.width", 220)

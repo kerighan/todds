@@ -1,5 +1,5 @@
 """Per-document features + D1.2 verdicts (kw5) on unfiltered todds partitions."""
-import sys, os, json, time, warnings; warnings.filterwarnings("ignore")
+import sys, os, time, warnings; warnings.filterwarnings("ignore")
 sys.path.insert(0, "src"); sys.path.insert(0, ".")
 import numpy as np, scipy.sparse as sp
 from scipy.stats import rankdata
@@ -22,7 +22,7 @@ for seed in (0, 1, 2):
         if os.path.exists(f): continue
         if time.time() - t0 > budget: print("budget"); sys.exit()
         ds = load_benchmark(name, 2000, seed); X = np.load(C + f"X_{name}_{len(ds.texts)}_{seed}.npy")
-        m = TopicModel(embedding=CachedDocEmbedding(None, ds.texts, X), lang=ds.lang, seed=seed, verbose=False, membership_alpha=None); r = m.fit(ds.texts)
+        m = TopicModel(embedding=CachedDocEmbedding(None, ds.texts, X), lang=ds.lang, seed=seed, verbose=False, membership=None); r = m.fit(ds.texts)
         y = r.doc_topics; kw = list(r.topics.loc[r.topics.topic >= 0, "keywords"]); n = len(y); K = y.max() + 1; yy = np.maximum(y, 0); ar = np.arange(n)
         ver, cost = judge_run(ds.texts, X, y, kw, 500, seed, "liquid/d1.2-ultra", os.environ["OPENROUTER_API_KEY"], protocol="kw5", with_scores=True)
         E = normalize(r.embeddings); M = sp.csr_matrix((np.ones((y >= 0).sum()), (y[y >= 0], np.flatnonzero(y >= 0))), shape=(K, n))

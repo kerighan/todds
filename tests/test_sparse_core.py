@@ -2,8 +2,7 @@
 import numpy as np
 import scipy.sparse as sp
 
-from todds.assignment import knn_graph, refine_centroids, smooth_embeddings
-from todds.community import detect_communities, eigenvector_centrality
+from todds.assignment import knn_graph
 from todds.graph import _masked_gram, _topk_per_row, build_cograph, sliding_cooccurrence
 from todds.keywords import extract_keywords, specificity
 
@@ -47,26 +46,6 @@ def test_masked_gram_equals_dense():
     assert np.allclose(_masked_gram(B, M, 0.3, block=4).toarray(), full)
 
 
-def test_communities_sparse_and_backends():
-    # two dense blocks joined by one weak edge
-    A = np.zeros((10, 10))
-    A[:5, :5] = 1
-    A[5:, 5:] = 1
-    A[4, 5] = A[5, 4] = 0.1
-    np.fill_diagonal(A, 0)
-    for algo in ("leiden", "louvain"):
-        lab = detect_communities(sp.csr_matrix(A), algorithm=algo, resolution=1.0)
-        assert len(set(lab[:5])) == 1 and len(set(lab[5:])) == 1 and lab[0] != lab[9]
-
-
-def test_eigenvector_centrality_per_component():
-    A = np.zeros((6, 6))
-    A[0, 1] = A[1, 0] = A[1, 2] = A[2, 1] = 1     # path 0-1-2
-    A[3, 4] = A[4, 3] = 1                         # pair 3-4, node 5 isolated
-    c = eigenvector_centrality(sp.csr_matrix(A))
-    assert c[1] == 1.0 and c[1] > c[0] > 0 and c[3] > 0 and c[5] == 0
-
-
 def test_keywords_specific_and_coherent():
     topic_a = [["rocket", "orbit", "launch", "common"]] * 10
     topic_b = [["guitar", "chord", "melody", "common"]] * 10
@@ -80,22 +59,6 @@ def test_keywords_specific_and_coherent():
     assert set(kws[1]) == {"guitar", "chord", "melody"}
 
 
-def test_smoothing_and_refinement():
-    rng = np.random.default_rng(0)
-    centers = rng.standard_normal((3, 16))
-    y = np.repeat(np.arange(3), 30)
-    X = centers[y] + 0.8 * rng.standard_normal((90, 16))
-    X /= np.linalg.norm(X, axis=1, keepdims=True)
-    P = knn_graph(X, k=5)
-    assert np.allclose(np.asarray(P.sum(axis=1)).ravel(), 1.0)
-    Z = smooth_embeddings(X, k=5, alpha=0.8)
-    assert Z.shape == X.shape and np.allclose(np.linalg.norm(Z, axis=1), 1, atol=1e-5)
-    noisy = y.copy()
-    noisy[rng.choice(90, 20, replace=False)] = rng.integers(0, 3, 20)
-    lab, conf = refine_centroids(Z, noisy, 5, lambda s: 0.0)
-    assert (lab == y).mean() > (noisy == y).mean() and len(conf) == 90
-
-
 def test_topic_ppr_routes_docs_to_their_vocabulary():
     from todds.membership import membership_scores, ppr_share, topic_ppr
     docs = [["rocket", "orbit"]] * 5 + [["guitar", "chord"]] * 5 + [["rocket", "chord"]]
@@ -106,17 +69,6 @@ def test_topic_ppr_routes_docs_to_their_vocabulary():
     assert share[0] > 0.8 and share[5] > 0.8 and 0.2 < share[10] < 0.8   # ambiguous doc
     m = membership_scores(np.ones(11), share, y)
     assert m[10] == m.min()
-
-
-def test_graph_purity_prefers_true_partition():
-    from todds.membership import graph_purity
-    docs = [["rocket", "orbit", "launch"]] * 8 + [["guitar", "chord", "melody"]] * 8
-    G = build_cograph(docs, mode="bm25", window_size=3, threshold=0.0, k=0)
-    good = np.array([0] * 8 + [1] * 8)
-    bad = np.array([0, 1] * 8)
-    assert graph_purity(G, good)[0].mean() == 1.0
-    assert graph_purity(G, bad)[0].mean() < 1.0
-    assert not graph_purity(G, np.full(16, -1))[0].any()
 
 
 def _planted(seed=0, sizes=(30, 40, 50), noise=15):
@@ -153,15 +105,6 @@ def test_stability_clustering_scale_free():
     a = stability_clustering(A, min_size=10, n_steps=40)[0]
     b = stability_clustering(A * 7.0, min_size=10, n_steps=40)[0]
     assert np.array_equal(a, b)                            # gamma range follows the weights
-
-
-def test_agglomerative_build_recovers_planted_blocks():
-    from sklearn.metrics import adjusted_rand_score
-    from todds.hierarchy import stability_clustering
-    A, truth, n_core = _planted(seed=2)
-    lab = stability_clustering(A, min_size=10, n_steps=40, build="agglomerative")[0]
-    assert adjusted_rand_score(truth, lab[:n_core]) > 0.9
-    assert (lab[n_core:] == -1).mean() > 0.5
 
 
 def test_outsider_pvalues_and_significance():

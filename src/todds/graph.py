@@ -1,18 +1,10 @@
-"""Co-occurrence graph construction (scipy-sparse native).
+"""Document-word graph construction (scipy-sparse native).
 
-The graph is bipartite doc<->word plus word<->word edges from a sliding window:
-
-- ``odds``  : word-word edges weighted by the Monroe et al. log-odds z-score,
-  kept when significant at confidence ``ci`` and above a PMI floor; doc-word
-  edges carry raw counts.
-- ``tfidf`` : word-word edges = tf-idf inner product on co-occurring pairs,
-  kept above ``threshold``; doc-word edges carry the tf-idf weight.
-- ``bm25``  : same as ``tfidf`` with a vectorized BM25 weighting.
-
-Everything is computed on CSR matrices; :class:`CoGraph` holds the blocks and
-only materializes a ``networkx.Graph`` on demand (:meth:`CoGraph.to_networkx`).
-Node convention for the joint adjacency: documents ``0..n-1``, words ``n..n+V-1``
-(in networkx: documents are ``int``, words are ``str``).
+:func:`build_cograph` returns a :class:`CoGraph`: the BM25 (or tf-idf) document-word
+matrix, the raw counts, and a lazy sliding-window co-occurrence counter used by the
+keyword coherence. Node convention for the joint adjacency: documents ``0..n-1``,
+words ``n..n+V-1``. The word-word block (``word_word=True``) is optional and not used by
+:class:`todds.TopicModel`.
 """
 
 from __future__ import annotations
@@ -98,20 +90,6 @@ class CoGraph:
         return sp.bmat([[None, self.doc_word], [self.doc_word.T, ww]],
                        format="csr", dtype=np.float64)
 
-    def to_networkx(self, word_word: sp.spmatrix | None = None):
-        import networkx as nx
-
-        G = nx.Graph(mode=self.mode, vocab=self.vocab)
-        G.add_nodes_from(range(self.n_docs))
-        G.add_nodes_from(self.vocab)
-        dw = self.doc_word.tocoo()
-        G.add_weighted_edges_from(
-            (int(d), self.vocab[w], float(x)) for d, w, x in zip(dw.row, dw.col, dw.data))
-        ww = sp.triu(self.word_word if word_word is None else word_word, k=1).tocoo()
-        G.add_weighted_edges_from(
-            (self.vocab[a], self.vocab[b], float(x))
-            for a, b, x in zip(ww.row, ww.col, ww.data) if x > 0)
-        return G
 
 
 # ------------------------------------------------------------------- primitives
@@ -258,71 +236,6 @@ def _log_odds_weights(C: sp.csr_matrix, counts: sp.csr_matrix, ci: float,
 
 # ----------------------------------------------------------- graph refinements
 
-def adamic_adar_weights(word_word: sp.csr_matrix, doc_word: sp.csr_matrix | None = None,
-                        mode: str = "mul", gamma: float = 1.0) -> sp.csr_matrix:
-    """Adamic-Adar reweighting of the word-word block (anti-hub penalty).
-
-    AA(u, v) = sum over common neighbours z of c(z), with c(z) = 1/log(deg z) for
-    words and, when ``doc_word`` is given, c(z) = 1 for documents (docs are
-    "specific" neighbours). ``mode='mul'``: w * (AA/max AA)**gamma ; ``'replace'``: AA.
-    Edges with no common neighbour keep their weight."""
-    WW = sp.csr_matrix(word_word)
-    if WW.nnz == 0:
-        return WW
-    Ab = (WW != 0).astype(np.float64)
-    deg = np.asarray(Ab.sum(axis=1)).ravel()
-    if doc_word is not None:
-        Db = (doc_word != 0).astype(np.float64)
-        deg = deg + np.asarray(Db.sum(axis=0)).ravel()
-    inv = np.where(deg > 1, 1.0 / np.log(np.maximum(deg, 2)), 1.0)
-    M = Ab @ sp.diags(inv) @ Ab
-    if doc_word is not None:
-        M = M + Db.T @ Db
-    M = sp.csr_matrix(M)
-    M.setdiag(0)
-    M.eliminate_zeros()
-    if M.nnz == 0:
-        return WW
-    aa = np.asarray(M[WW.nonzero()]).ravel()     # AA value on each existing edge
-    r, c = WW.nonzero()
-    w = np.asarray(WW[r, c]).ravel()
-    if mode == "mul":
-        new = np.where(aa > 0, w * (aa / M.data.max()) ** gamma, w)
-    elif mode == "replace":
-        new = np.where(aa > 0, aa, w)
-    else:
-        raise ValueError(f"unknown AA mode {mode!r}")
-    return sp.csr_matrix((new, (r, c)), shape=WW.shape)
-
-
-def semantic_word_edges(vocab: list[str], embedder, k: int = 5, min_sim: float = 0.6,
-                        weight: float = 0.3, exclude: sp.spmatrix | None = None,
-                        block: int = 2048) -> sp.csr_matrix:
-    """Symmetric VxV matrix of top-k embedding-similarity edges (weight * cosine),
-    restricted to pairs absent from ``exclude``. Blocked to bound memory."""
-    V = len(vocab)
-    if V < 2 or k <= 0:
-        return sp.csr_matrix((V, V))
-    E = np.asarray(embedder.encode(list(vocab)), dtype=np.float32)
-    k = min(k, V - 1)
-    rows, cols, vals = [], [], []
-    for s in range(0, V, block):
-        S = E[s:s + block] @ E.T
-        S[np.arange(S.shape[0]), np.arange(s, s + S.shape[0])] = -np.inf
-        top = np.argpartition(-S, k - 1, axis=1)[:, :k]
-        sims = np.take_along_axis(S, top, axis=1)
-        keep = sims >= min_sim
-        rows.append(np.nonzero(keep)[0] + s)
-        cols.append(top[keep])
-        vals.append(sims[keep] * weight)
-    S = sp.csr_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))),
-                      shape=(V, V))
-    S = S.maximum(S.T)
-    if exclude is not None and exclude.nnz:
-        S = S - S.multiply(exclude != 0)
-        S.eliminate_zeros()
-    return sp.csr_matrix(S)
-
 
 # ------------------------------------------------------------------------ build
 
@@ -387,52 +300,3 @@ def build_cograph(
     return CoGraph(vocab=list(vocab), doc_word=sp.csr_matrix(doc_word, shape=(n, V)),
                    word_word=sp.csr_matrix(W, shape=(V, V)), window=window, counts=counts,
                    mode=mode)
-
-
-# ------------------------------------------------------- networkx compatibility
-
-def build_graph(tokenized, mode: str = "odds", **kwargs):
-    """Same as :func:`build_cograph` but returns a ``networkx.Graph`` (legacy API)."""
-    if mode not in GRAPH_MODES:
-        raise ValueError(f"mode must be one of {GRAPH_MODES}, got {mode!r}")
-    import networkx as nx
-    if not tokenized:
-        return nx.Graph()
-    return build_cograph(tokenized, mode=mode, **kwargs).to_networkx()
-
-
-def _nx_word_block(G):
-    words = [n for n in G.nodes if isinstance(n, str)]
-    docs = [n for n in G.nodes if not isinstance(n, str)]
-    import networkx as nx
-    WW = nx.to_scipy_sparse_array(G, nodelist=words, weight="weight").tocsr()
-    return words, docs, sp.csr_matrix(WW)
-
-
-def adamic_adar_reweight(G, mode: str = "mul", gamma: float = 1.0,
-                         include_docs: bool = False):
-    """networkx wrapper around :func:`adamic_adar_weights` (modifies ``G`` in place)."""
-    words, docs, WW = _nx_word_block(G)
-    if not words:
-        return G
-    DW = None
-    if include_docs and docs:
-        import networkx as nx
-        full = nx.to_scipy_sparse_array(G, nodelist=docs + words, weight="weight").tocsr()
-        DW = full[:len(docs), len(docs):]
-    new = sp.triu(adamic_adar_weights(WW, DW, mode=mode, gamma=gamma), k=1).tocoo()
-    for a, b, w in zip(new.row, new.col, new.data):
-        G[words[a]][words[b]]["weight"] = float(w)
-    return G
-
-
-def add_semantic_word_edges(G, vocab: list[str], embedder, k: int = 5,
-                            min_sim: float = 0.6, weight: float = 0.3):
-    """networkx wrapper around :func:`semantic_word_edges` (no duplicate edges)."""
-    S = sp.triu(semantic_word_edges(vocab, embedder, k=k, min_sim=min_sim,
-                                    weight=weight), k=1).tocoo()
-    for a, b, w in zip(S.row, S.col, S.data):
-        u, v = vocab[a], vocab[b]
-        if not G.has_edge(u, v):
-            G.add_edge(u, v, weight=float(w))
-    return G

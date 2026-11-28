@@ -1,20 +1,12 @@
-"""Document representation smoothing and centroid assignment.
+"""Document kNN graph and topic centroids.
 
-``smooth_embeddings`` propagates document embeddings over a doc-doc kNN graph
-whose similarity mixes the embedding cosine and the *lexical* cosine of the
-BM25/tf-idf doc-word block of the co-occurrence graph (two-hop doc->word->doc
-paths). This is label propagation on features (as in APPNP / SGC):
-
-    Z <- (1 - alpha) X + alpha P Z      (P = row-normalized kNN graph)
-
-Documents are pulled towards their semantic *and* lexical neighbours before
-clustering, which denoises the assignment. Memory stays O(n k): the similarity
-is computed by row blocks and only the top-k neighbours are kept.
+:func:`knn_graph` builds the document graph whose similarity mixes the embedding cosine
+and the lexical cosine of the BM25 document-word matrix. Memory stays O(n k): the
+similarity is computed by row blocks and only the top-k neighbours are kept (approximate
+neighbours above ``ann_threshold`` documents when pynndescent is installed).
 """
 
 from __future__ import annotations
-
-from typing import Callable
 
 import numpy as np
 import scipy.sparse as sp
@@ -127,19 +119,6 @@ def knn_graph(X: np.ndarray, lexical: sp.csr_matrix | None = None, k: int = 20,
     return sp.csr_matrix(sp.diags(1.0 / deg) @ A)
 
 
-def smooth_embeddings(X: np.ndarray, lexical: sp.csr_matrix | None = None, k: int = 20,
-                      alpha: float = 0.8, iters: int = 2,
-                      lexical_weight: float = 0.5) -> np.ndarray:
-    """Propagated, re-normalized document representations (see module doc)."""
-    if alpha <= 0 or iters <= 0 or X.shape[0] < 3:
-        return X
-    P = knn_graph(X, lexical, k=k, lexical_weight=lexical_weight)
-    Z = X.copy()
-    for _ in range(iters):
-        Z = (1 - alpha) * X + alpha * (P @ Z)
-    return _l2(Z).astype(np.float32)
-
-
 def centroids(Z: np.ndarray, labels: np.ndarray, n_topics: int) -> np.ndarray:
     """L2-normalized mean of member rows per topic (zero row for empty topics)."""
     mask = np.flatnonzero(labels >= 0)
@@ -148,25 +127,3 @@ def centroids(Z: np.ndarray, labels: np.ndarray, n_topics: int) -> np.ndarray:
     return _l2(np.asarray(M @ Z, dtype=np.float64))
 
 
-def refine_centroids(Z: np.ndarray, labels: np.ndarray, iters: int,
-                     threshold: Callable[[np.ndarray], float]) -> tuple[np.ndarray, np.ndarray]:
-    """Spherical k-means from an initial assignment (-1 = outlier). Each pass
-    reassigns every document to its nearest topic centroid; documents whose best
-    similarity falls below ``threshold(sims)`` become outliers.
-    Returns (labels, confidence = cosine to the assigned centroid)."""
-    labels = labels.copy()
-    conf = np.zeros(len(labels))
-    for _ in range(max(iters, 1)):
-        topics = np.unique(labels[labels >= 0])
-        if len(topics) == 0:
-            break
-        remap = np.full(labels.max() + 1, -1)
-        remap[topics] = np.arange(len(topics))
-        C = centroids(Z, np.where(labels >= 0, remap[np.maximum(labels, 0)], -1), len(topics))
-        sims = np.clip(Z @ C.T, 0, 1)
-        best, conf = sims.argmax(axis=1), sims.max(axis=1)
-        new = np.where(conf < threshold(conf), -1, topics[best])
-        if np.array_equal(new, labels):
-            break
-        labels = new
-    return labels, conf

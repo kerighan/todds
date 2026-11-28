@@ -175,29 +175,6 @@ def membership_significance(*views: np.ndarray, doc_topics: np.ndarray | None = 
     return prod ** (1.0 / len(views))
 
 
-def graph_purity(cograph, doc_topics: np.ndarray, top_n: int = 10) -> tuple[np.ndarray, np.ndarray]:
-    """Model-agnostic, LLM-free purity of ANY partition, on a reference co-occurrence graph.
-
-    Keywords of every topic are re-extracted from the partition with the same neutral
-    extractor (so the keyword quality of the evaluated model does not matter), then a
-    document is *pure* when the topic-keyword PPR routes it to its own topic (argmax).
-    Returns (pure: bool per doc, False for outliers; PPR share of the own topic).
-    Against an LLM judge, docs flagged pure are judged relevant 75-79 % of the time vs
-    37-44 % for the others (todds runs, 20news). Caveat: the reference graph is todds'
-    lexical graph, so it slightly favours partitions built with lexical smoothing."""
-    from .keywords import extract_keywords
-    y = np.asarray(doc_topics)
-    K = int(y.max()) + 1 if (y >= 0).any() else 0
-    if K == 0:
-        return np.zeros(len(y), dtype=bool), np.zeros(len(y))
-    groups = [np.flatnonzero(y == t) for t in range(K)]
-    kw = extract_keywords(groups, cograph.doc_word, cograph.window, cograph.counts,
-                          cograph.vocab, top_n=top_n)
-    P = topic_ppr(cograph.adjacency(), cograph.n_docs, cograph.vocab, kw)
-    pure = (P.argmax(axis=1) == y) & (y >= 0)
-    return pure, ppr_share(P, y)
-
-
 # --------------------------------------------------------------------------- calibrated
 # Logistic model of P(document belongs to its topic), fitted on 10,500 verdicts of an LLM
 # judge (Liquid D1.2-Ultra; keywords + five central documents) over seven corpora in four

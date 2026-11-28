@@ -158,99 +158,6 @@ def condensed_tree(A: sp.spmatrix, min_size: int = 10, gamma_min: float = 0.01,
     return nodes
 
 
-def condensed_tree_agglomerative(A: sp.spmatrix, min_size: int = 10, gamma_min: float = 0.01,
-                                 gamma_max: float = 30.0, n_steps: int = 40,
-                                 seed: int = 0) -> list[Node]:
-    """Bottom-up build of the same condensed tree, in ONE agglomerative pass.
-
-    Leiden-CPM is run at the highest gamma on the document graph, the partition is
-    aggregated (communities become nodes carrying their size, CPM's ``node_sizes``),
-    gamma is lowered and Leiden runs again on the much smaller aggregated graph: clusters
-    can only merge, so levels are nested by construction (a merge tree, as HDBSCAN's
-    single-linkage tree). The merge tree is then condensed top-down: a merge of >= 2
-    children of size >= min_size is a split; smaller children are documents falling out.
-    Measured (20news, OpenAI embeddings): NOT better than the divisive build. At high
-    gamma nothing merges for many steps, so the graph stays full-size (2 000 docs: 4.1 s
-    vs 3.8 s; 18 331 docs: 130 s vs 53 s); and merges are final, so early mistakes are
-    never revised (ARI 0.39 vs 0.42 on 3 seeds, 1-4 % outliers, 847 topics at 18k docs).
-    The divisive build re-optimizes every cluster at every gamma. Kept for reference."""
-    import igraph as ig
-    import leidenalg as la
-
-    A = sp.csr_matrix(A, dtype=np.float64)
-    n = A.shape[0]
-    lams = np.linspace(np.log(gamma_max), np.log(gamma_min), n_steps)   # decreasing
-    U = sp.triu(A, k=1).tocoo()
-    g = ig.Graph(n=n, edges=np.column_stack([U.row, U.col]).tolist())
-    g.es["weight"] = U.data.tolist()
-    opt = la.Optimiser()
-    opt.set_rng_seed(seed)
-    part = la.CPMVertexPartition(g, weights="weight", node_sizes=[1] * n,
-                                 resolution_parameter=float(np.exp(lams[0])))
-    # merge tree: ids 0..n-1 are documents; current[i] = merge-tree id of aggregated node i
-    mt_children: list[list[int]] = [[] for _ in range(n)]
-    mt_lam = [np.inf] * n
-    mt_members: list[np.ndarray] = [np.array([i]) for i in range(n)]
-    current = list(range(n))
-    for step, lam in enumerate(lams):
-        part.resolution_parameter = float(np.exp(lam))
-        opt.optimise_partition(part, n_iterations=-1)
-        groups: dict[int, list[int]] = {}
-        for node, comm in enumerate(part.membership):
-            groups.setdefault(comm, []).append(node)
-        new_current = [0] * len(groups)
-        for comm, nodes_ in groups.items():
-            kids = [current[i] for i in nodes_]
-            if len(kids) == 1:
-                new_current[comm] = kids[0]
-            else:                                      # merge event at this lambda
-                mt_children.append(kids)
-                mt_lam.append(lam)
-                mt_members.append(np.concatenate([mt_members[k] for k in kids]))
-                new_current[comm] = len(mt_children) - 1
-        current = new_current
-        part = part.aggregate_partition()              # communities -> nodes (sizes kept)
-    roots = current
-
-    # ---- condense top-down (lambda increases downwards)
-    lam_top = lams[-1]
-    nodes: list[Node] = [Node(0, -1, np.arange(n), -np.inf, lam_death=lam_top)]
-    stack = []
-    for r in roots:
-        if len(mt_members[r]) >= min_size:
-            nodes.append(Node(len(nodes), 0, mt_members[r], lam_top))
-            nodes[0].children.append(nodes[-1].id)
-            stack.append((r, nodes[-1].id))
-        else:
-            for d in mt_members[r]:
-                nodes[0].lam_out[int(d)] = lam_top
-    while stack:
-        mt, cid = stack.pop()
-        node = nodes[cid]
-        kids = mt_children[mt]
-        if not kids:                                   # a single document: cannot happen
-            node.lam_death = lams[0]                   # for min_size >= 2, kept for safety
-            continue
-        lam = mt_lam[mt]
-        big = [k for k in kids if len(mt_members[k]) >= min_size]
-        for k in kids:
-            if len(mt_members[k]) < min_size:
-                for d in mt_members[k]:
-                    node.lam_out[int(d)] = lam
-        if len(big) >= 2:
-            node.lam_death = lam
-            for k in big:
-                child = Node(len(nodes), cid, mt_members[k], lam)
-                nodes.append(child)
-                node.children.append(child.id)
-                stack.append((k, child.id))
-        elif len(big) == 1:
-            stack.append((big[0], cid))
-        else:
-            node.lam_death = lam
-    return nodes
-
-
 def select_clusters(nodes: list[Node], lam_end: float, method: str = "eom") -> list[int]:
     """Bottom-up selection (root excluded).
 
@@ -304,9 +211,7 @@ def stability_clustering(A: sp.spmatrix, min_size: int = 10, gamma_min: float | 
         gamma_min = 0.5 * A.sum() / max(n * (n - 1), 1)
     if gamma_max is None:
         gamma_max = float(A.data.max()) if A.nnz else 1.0
-    if build == "agglomerative":
-        nodes = condensed_tree_agglomerative(A, min_size, gamma_min, gamma_max, n_steps, seed)
-    elif build == "divisive":
+    if build == "divisive":
         import random
 
         import igraph as ig
@@ -351,20 +256,3 @@ def stability_clustering(A: sp.spmatrix, min_size: int = 10, gamma_min: float | 
     return labels, persist, selected, nodes
 
 
-def consensus_graph(A: sp.spmatrix, runs: int = 5, seed: int = 0, **kwargs) -> sp.csr_matrix:
-    """Edge-level consensus over ``runs`` stability clusterings with different Leiden
-    seeds: each edge of ``A`` is reweighted by the fraction of runs in which its two
-    documents end up in the same selected topic (edges never co-clustered are removed).
-    Clustering the consensus graph once more gives a partition far less sensitive to the
-    seed (Lancichinetti & Fortunato-style consensus, restricted to existing edges so it
-    stays sparse)."""
-    A = sp.csr_matrix(A, dtype=np.float64)
-    U = sp.triu(A, k=1).tocoo()
-    votes = np.zeros(U.nnz)
-    for r in range(runs):
-        y = stability_clustering(A, seed=seed + 1000 * r + 1, **kwargs)[0]
-        votes += (y[U.row] == y[U.col]) & (y[U.row] >= 0)
-    keep = votes > 0
-    W = sp.csr_matrix((U.data[keep] * votes[keep] / runs, (U.row[keep], U.col[keep])),
-                      shape=A.shape)
-    return sp.csr_matrix(W + W.T)

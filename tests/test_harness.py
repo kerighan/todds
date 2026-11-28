@@ -11,22 +11,15 @@ def test_run_comparison_offline(synthetic_corpus):
     emb = HashEmbedding(dimensions=128, seed=1)
     X = emb.encode(texts)
     cached = CachedDocEmbedding(emb, texts, X)
+    base = dict(embedding=cached, min_df=2, max_df=0.9, min_topic_size=5, window_size=8,
+                verbose=False)
     models = {
-        "todds-odds": lambda: TopicModel(embedding=cached, vectorizer="odds",
-                                         min_df=2, max_df=0.9, min_topic_size=5,
-                                         window_size=8, k=3, ci=0.5, verbose=False),
-        "todds-tfidf": lambda: TopicModel(embedding=cached, vectorizer="tfidf",
-                                          min_df=2, max_df=0.9, min_topic_size=5,
-                                          threshold=0.0, window_size=8, k=3,
-                                          verbose=False),
-        "todds-bm25": lambda: TopicModel(embedding=cached, vectorizer="bm25",
-                                         min_df=2, max_df=0.9, min_topic_size=5,
-                                         threshold=0.0, window_size=8, k=3,
-                                         verbose=False),
+        "todds": lambda: TopicModel(**base),
+        "todds-nofilter": lambda: TopicModel(membership=None, **base),
     }
     df = run_comparison(texts, labels=labels, models=models, lang="en",
                         min_df=2, max_df=0.9, top_n=5, verbose=False)
-    assert list(df.index) == ["todds-odds", "todds-tfidf", "todds-bm25"]
+    assert list(df.index) == ["todds", "todds-nofilter"]
     for col in ["npmi", "umass", "diversity", "n_topics", "outlier_ratio",
                     "ari", "nmi", "runtime_s"]:
         assert col in df.columns

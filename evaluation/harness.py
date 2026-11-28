@@ -1,10 +1,7 @@
 """Comparison harness: run several topic models on the same corpus and score them.
 
-Default comparison set (all on the same document embeddings, computed once):
-- todds        : default recipe (bm25 graph, Leiden, graph-smoothed centroid assignment)
-- todds-odds   : same with the log-odds graph weighting
-- todds-tfidf  : same with the tf-idf graph weighting
-- bertopic     : BERTopic (UMAP + HDBSCAN + c-TF-IDF)
+Default comparison set (same document embeddings, computed once): ``todds``,
+``todds-nofilter`` (no membership filter) and ``bertopic`` (UMAP + HDBSCAN + c-TF-IDF).
 """
 
 from __future__ import annotations
@@ -65,21 +62,17 @@ class CachedDocEmbedding:
         return getattr(self.base, "total_tokens", 0)
 
 
-def default_models(embedding, min_topic_size: int = 10, seed: int = 0,
-                   include_bertopic: bool = True, stemmer: str = "none",
-                   include_variants: bool = True,
-                   nr_topics: int | None = None) -> dict[str, ModelFactory]:
-    """todds (default recipe) + graph-weighting variants + BERTopic, same embeddings."""
+def default_models(embedding, min_topic_size: int | None = None, seed: int = 0,
+                   include_bertopic: bool = True, stemmer: str = "none") -> dict[str, ModelFactory]:
+    """todds (default) + todds without filter + BERTopic, same embeddings."""
     base = dict(embedding=embedding, min_topic_size=min_topic_size, seed=seed,
-                verbose=False, stemmer=stemmer, nr_topics=nr_topics)
-    models: dict[str, ModelFactory] = {"todds": lambda: TopicModel(**base)}
-    if include_variants:
-        models["todds-odds"] = lambda: TopicModel(vectorizer="odds", **base)
-        models["todds-tfidf"] = lambda: TopicModel(vectorizer="tfidf", **base)
+                verbose=False, stemmer=stemmer)
+    models: dict[str, ModelFactory] = {
+        "todds": lambda: TopicModel(**base),
+        "todds-nofilter": lambda: TopicModel(membership=None, **base)}
     if include_bertopic:
-        models["bertopic"] = lambda: make_bertopic(
-            embedding, min_topic_size=min_topic_size, seed=seed,
-            nr_topics=nr_topics if nr_topics is not None else "auto")
+        models["bertopic"] = lambda: make_bertopic(embedding, min_topic_size=min_topic_size or 10,
+                                                   seed=seed)
     return models
 
 
@@ -106,19 +99,10 @@ def _run_bertopic(model, texts, top_n) -> tuple[np.ndarray, list[list[str]], np.
     return topics, kw, emb
 
 
-def reference_graph(texts: Sequence[str], embedding, **kwargs):
-    """Partition-independent co-occurrence graph used to score the purity of every model."""
-    m = TopicModel(embedding=embedding, verbose=False, **kwargs)
-    tok = preprocess(list(texts), lang=m.lang, min_df=m.min_df, max_df=m.max_df,
-                     max_features=m.max_features, stemmer=m.stemmer)
-    G, _ = m._build_graph(tok, sorted({w for d in tok for w in d}))
-    return G
-
-
 def run_one(name: str, factory: ModelFactory, texts: Sequence[str],
             tokenized: Sequence[Sequence[str]] | None = None,
             labels: np.ndarray | None = None, top_n: int = 10,
-            doc_embeddings: np.ndarray | None = None, ref_graph=None) -> dict:
+            doc_embeddings: np.ndarray | None = None) -> dict:
     t0 = time.time()
     model = factory()
     timings = {}
@@ -132,15 +116,6 @@ def run_one(name: str, factory: ModelFactory, texts: Sequence[str],
                        top_n=top_n)
     row = {"model": name, "runtime_s": round(runtime, 1)}
     row.update(metrics)
-    if ref_graph is not None:  # LLM-free purity on the shared reference graph
-        from todds.membership import graph_purity
-        y = np.asarray(doc_topics)
-        if (y >= 0).any():  # relabel to 0..k-1 (BERTopic ids may have gaps)
-            ids = np.unique(y[y >= 0])
-            y = np.where(y >= 0, np.searchsorted(ids, np.maximum(y, 0)), -1)
-        pure, _ = graph_purity(ref_graph, y)
-        row["purity"] = float(pure[y >= 0].mean()) if (y >= 0).any() else float("nan")
-        row["pure_docs"] = float(pure.mean())
     if timings:
         row["t_graph_s"] = round(timings.get("graph_s", float("nan")), 2)
     if isinstance(model, TopicModel) and hasattr(model.embedder, "total_tokens"):
@@ -162,18 +137,15 @@ def run_comparison(
     seed: int = 0,
     include_bertopic: bool = True,
     stemmer: str = "none",
-    include_variants: bool = True,
-    nr_topics: int | None = None,
     verbose: bool = True,
 ) -> pd.DataFrame:
     """Run every model in `models` on the same texts and return a metrics DataFrame.
 
-    When `models` is None, the default set (todds-odds / todds-tfidf / bertopic) is
+    When `models` is None, the default set (todds / todds-nofilter / bertopic) is
     built on a single shared document embedding (one API call for all models).
     """
     texts = list(texts)
     doc_embeddings = None
-    ref_graph = None
     if models is None:
         from todds import make_embedder
         base = make_embedder(embedding_spec)
@@ -183,9 +155,7 @@ def run_comparison(
         emb = CachedDocEmbedding(base, texts, X)
         doc_embeddings = X
         models = default_models(emb, min_topic_size=min_topic_size, seed=seed,
-                                include_bertopic=include_bertopic, stemmer=stemmer,
-                                include_variants=include_variants, nr_topics=nr_topics)
-        ref_graph = reference_graph(texts, emb, stemmer=stemmer)
+                                include_bertopic=include_bertopic, stemmer=stemmer)
     # coherence reference corpus: raw (unstemmed) tokens, so that todds and
     # BERTopic keywords are scored on the same vocabulary
     tokenized = preprocess(texts, lang=lang, min_df=min_df, max_df=max_df,
@@ -198,7 +168,7 @@ def run_comparison(
         try:
             rows.append(run_one(name, factory, texts, tokenized=tokenized,
                                 labels=labels_arr, top_n=top_n,
-                                doc_embeddings=doc_embeddings, ref_graph=ref_graph))
+                                doc_embeddings=doc_embeddings))
         except Exception as e:  # keep going, record the failure
             print(f"  FAILED: {type(e).__name__}: {e}", flush=True)
             rows.append({"model": name, "error": f"{type(e).__name__}: {e}"})
