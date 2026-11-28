@@ -1,0 +1,84 @@
+# Membership signals vs LLM judge (claude-haiku-5.5) — held-out seed 2
+=== v20 (seed 2, held out), n=600, judged precision without filter 0.612
+    signal   auc   rho  keep90%  keep80%  keep70%  keep50%
+    member 0.830 0.659    0.661    0.716    0.782    0.852
+     share 0.783 0.567    0.658    0.711    0.761    0.829
+    conf_z 0.763 0.523    0.653    0.693    0.726    0.799
+eig_global 0.531 0.109    0.622    0.624    0.635    0.628
+   n_chars 0.567 0.196    0.636    0.625    0.644    0.655
+topic quality vs judged topic precision: spearman 0.571
+=== vauto (seed 2, held out), n=600, judged precision without filter 0.490
+    signal   auc   rho  keep90%  keep80%  keep70%  keep50%
+    member 0.837 0.677    0.544    0.592    0.630    0.746
+     share 0.821 0.635    0.525    0.589    0.649    0.745
+    conf_z 0.720 0.460    0.519    0.557    0.588    0.647
+eig_global 0.536 0.100    0.500    0.503    0.501    0.515
+   n_chars 0.585 0.185    0.505    0.526    0.537    0.571
+topic quality vs judged topic precision: spearman 0.818
+
+# Exploration seeds 0-1 (stratified by confidence rank)
+      signal   auc   rho
+pprs_kw_0.15 0.759 0.524
+         ppr 0.756 0.570
+ ppr_kw_0.15 0.756 0.570
+  ppr_kw_0.5 0.754 0.560
+      conf_z 0.738 0.524
+ pprs_kw_0.5 0.735 0.472
+pprm_kw_0.15 0.724 0.502
+ pprm_kw_0.5 0.705 0.462
+      margin 0.699 0.451
+       ppr_r 0.696 0.454
+   knn_agree 0.694 0.440
+  ppr_sp_0.5 0.677 0.424
+ ppr_sp_0.15 0.674 0.427
+pprs_sp_0.15 0.672 0.360
+                   combo   auc   rho
+   pprs_kw_0.15 + conf_z 0.803 0.637
+    conf_z + pprs_kw_0.5 0.792 0.615
+     ppr_kw_0.5 + conf_z 0.787 0.627
+    ppr_kw_0.15 + conf_z 0.785 0.629
+            ppr + conf_z 0.785 0.629
+pprs_kw_0.15 + knn_agree 0.775 0.590
+logreg train s0 -> test s1: auc 0.786 {'pprm_sp_0.15': np.float64(0.05), 'conf_z': np.float64(1.5), 'knn_agree': np.float64(1.91), 'margin': np.float64(0.94), 'lex_fit': np.float64(-0.1), 'ppr': np.float64(2.98), 'eig_global': np.float64(-0.0)}
+logreg train s1 -> test s0: auc 0.769 {'pprm_sp_0.15': np.float64(0.55), 'conf_z': np.float64(1.35), 'knn_agree': np.float64(1.29), 'margin': np.float64(1.36), 'lex_fit': np.float64(0.11), 'ppr': np.float64(3.86), 'eig_global': np.float64(-0.02)}
+
+--- LLM-judged precision of the kept docs (drop the lowest q, threshold within each topic)
+no filter: 0.607
+      signal  keep90%  keep80%  keep70%  keep50%  tail20%_prec
+       combo    0.641    0.676    0.709    0.786         0.326
+pprs_kw_0.15    0.633    0.665    0.687    0.753         0.372
+      conf_z    0.637    0.663    0.688    0.737         0.380
+   knn_agree    0.631    0.652    0.680    0.722         0.401
+  eig_global    0.617    0.618    0.624    0.615         0.564
+     n_chars    0.615    0.624    0.622    0.615         0.539
+
+--- same, GLOBAL threshold (rank over all docs of the run)
+      signal  keep90%  keep80%  keep70%  keep50%
+       combo    0.657    0.699    0.741    0.824
+pprs_kw_0.15    0.648    0.688    0.725    0.798
+      conf_z    0.643    0.678    0.712    0.780
+
+--- per-topic judged precision (seed 0) vs topic-mean combo
+       prec  combo  conf   n                                                             kw
+topic                                                                                      
+16     0.17   0.64  0.89  30  permission, entirety, receive, guidelines, education, welcome
+9      0.33   0.62  0.88  30                           post, posts, frank, net, shut, stuff
+18     0.33   0.72  0.88  27         magnetic, field, electronics, generated, earth, missed
+12     0.40   0.77  0.90  30              circuit, voltage, ground, connected, wiring, wire
+11     0.47   1.10  0.91  30               israel, israeli, jews, jewish, arab, palestinian
+0      0.50   0.90  0.90  30              windows, window, using, file, application, server
+2      0.53   0.96  0.89  30                      game, games, team, season, hockey, league
+8      0.57   0.86  0.89  30                            ftp, edu, graphics, tar, mail, site
+15     0.60   0.78  0.88  30               car, dealer, owner, replaced, previous, mechanic
+1      0.63   0.96  0.90  30                       card, disk, drive, controller, ide, scsi
+7      0.63   0.90  0.89  30               bike, ride, motorcycle, dod, motorcycles, riding
+19     0.64   1.64  0.94  14                    food, msg, chinese, eat, taste, restaurants
+4      0.70   0.97  0.92  30              religion, god, belief, atheists, atheism, atheist
+3      0.77   0.88  0.90  30                    gun, crime, guns, weapons, firearms, koresh
+14     0.80   1.08  0.91  30                  space, shuttle, mission, launch, orbit, solar
+10     0.80   1.37  0.95  30                   clipper, encryption, chip, key, escrow, keys
+17     0.80   1.60  0.94  30    sex, homosexual, homosexuality, homosexuals, gay, sexuality
+6      0.83   1.30  0.93  30                     sale, price, shipping, sell, offer, floppy
+13     0.97   1.15  0.91  30          disease, patients, patient, clinical, health, medical
+5      1.00   1.13  0.92  30                     jesus, christ, lord, father, bible, spirit
+spearman topic prec vs mean combo: 0.769  vs mean conf: 0.728

@@ -1,0 +1,15 @@
+# todds 0.3 vs BERTopic — 20news 2000 docs, MiniLM embeddings, seeds 0,1,2 (means)
+
+name                   n_topics outlier_     npmi    umass diversit      ari      nmi silhouet  runtime
+bertopic-auto            12.000    0.190    0.074   -4.225    0.975    0.179    0.467    0.049    6.409  ari: [0.188, 0.182, 0.167]
+todds-auto               11.667    0.050    0.201   -1.702    1.000    0.337    0.533    0.071    7.321  ari: [0.318, 0.347, 0.347]
+todds-20                 20.000    0.050    0.160   -1.996    1.000    0.385    0.561    0.067    2.601  ari: [0.404, 0.364, 0.388]
+bertopic-20              19.000    0.282   -0.005   -5.259    0.961    0.197    0.478    0.076    3.971  ari: [0.197, 0.182, 0.211]
+
+# todds 0.2 (old recipe) and BERTopic, per seed
+{"model": "old", "seed": 0, "n_topics": 20, "outlier_ratio": 0.05, "npmi": -0.193, "umass": -2.55, "diversity": 1.0, "ari": 0.338, "nmi": 0.517, "nmi_inliers": 0.541, "silhouette": 0.066, "runtime": 27.25, "t": {"preprocess_s": 0.28, "embed_s": 0.0, "graph_s": 6.76, "communities_s": 0.82, "aggregate_s": 9.75, "assign_s": 9.62}}
+{"model": "bertopic", "seed": 0, "n_topics": 12, "outlier_ratio": 0.127, "npmi": 0.076, "umass": -3.647, "diversity": 0.967, "ari": 0.188, "nmi": 0.492, "nmi_inliers": 0.563, "silhouette": 0.053, "runtime": 11.26}
+{"model": "old", "seed": 1, "n_topics": 20, "outlier_ratio": 0.05, "npmi": -0.137, "umass": -2.15, "diversity": 1.0, "ari": 0.314, "nmi": 0.5, "nmi_inliers": 0.521, "silhouette": 0.058, "runtime": 41.97, "t": {"preprocess_s": 0.29, "embed_s": 0.0, "graph_s": 6.9, "communities_s": 1.54, "aggregate_s": 11.97, "assign_s": 21.27}}
+{"model": "bertopic", "seed": 1, "n_topics": 14, "outlier_ratio": 0.271, "npmi": 0.055, "umass": -4.522, "diversity": 0.979, "ari": 0.182, "nmi": 0.463, "nmi_inliers": 0.616, "silhouette": 0.057, "runtime": 4.06}
+{"model": "old", "seed": 2, "n_topics": 20, "outlier_ratio": 0.05, "npmi": -0.197, "umass": -3.557, "diversity": 1.0, "ari": 0.346, "nmi": 0.518, "nmi_inliers": 0.543, "silhouette": 0.067, "runtime": 29.35, "t": {"preprocess_s": 0.24, "embed_s": 0.0, "graph_s": 5.99, "communities_s": 0.78, "aggregate_s": 9.19, "assign_s": 13.13}}
+{"model": "bertopic", "seed": 2, "n_topics": 10, "outlier_ratio": 0.172, "npmi": 0.093, "umass": -4.506, "diversity": 0.98, "ari": 0.167, "nmi": 0.444, "nmi_inliers": 0.533, "silhouette": 0.038, "runtime": 10.55}

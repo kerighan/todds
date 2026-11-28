@@ -1,0 +1,626 @@
+% First draft -- generated from the code and benchmark of todds v0.3 (2026-11-26).
+% Every number comes from results_benchmark.jsonl / results_benchmark_summary.csv
+% (python -m evaluation.benchmark). Items marked \todo{} need the author's attention.
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb,booktabs,graphicx,xcolor,hyperref,tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+\newcommand{\todds}{\textsc{todds}}
+\newcommand{\cov}{\texttt{@cov}}
+\DeclareMathOperator{\npmi}{NPMI}
+\DeclareMathOperator*{\argmax}{arg\,max}
+
+\title{\todds: Hierarchical Topic Discovery by Stability\\ over a Leiden--CPM Resolution Filtration\\[4pt]
+\large\textcolor{red}{[working title -- first draft]}}
+\author{Maixent Chenebaux\\ Trickstr AI \& Universit\'e Paris-Dauphine\\ \todo{e-mail, co-authors}}
+\date{Draft of November 26, 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Embedding-based topic models such as BERTopic cluster documents with a density-based
+algorithm run on a low-dimensional projection, and typically discard a fifth to a
+third of the corpus as outliers. We present \todds, a topic model that works directly
+on graphs: (i)~a document $k$-nearest-neighbour graph mixing embedding and lexical
+similarity is explored by a \emph{resolution filtration} of the Leiden algorithm under
+the Constant Potts Model; the resulting divisive tree is condensed and topics are
+selected by excess-of-mass stability, as in HDBSCAN, so that each branch chooses its own
+granularity and no number of topics is required; (ii)~topic keywords maximise
+topic specificity and pairwise co-occurrence coherence; (iii)~each document receives a
+\emph{membership score} combining its embedding confidence with a personalised PageRank
+on the document--word graph restarted on the topic keywords.
+On seven labelled corpora in four languages, with the same document embeddings for all
+systems, \todds\ obtains the best keyword coherence on every corpus (mean NPMI $0.20$
+vs.\ $0.14$ for BERTopic). Without any filter it keeps $94\%$ of the documents (vs.\ $79\%$)
+and reaches a higher agreement with gold classes (ARI $0.31$ vs.\ $0.22$), but its
+assignments are less often judged correct by an LLM judge ($0.69$ vs.\ $0.75$;
+$18{,}900$ verdicts in total). With its default \emph{adaptive membership filter}
+\todds\ leaves $20\%$ of outliers (from $10\%$ to $29\%$ depending on the corpus) and
+matches BERTopic's precision ($0.74$ vs.\ $0.75$, BERTopic leaving $21\%$ of outliers).
+The membership score predicts the judge's verdict with an AUC of $0.85$, and every
+filter built on it lies on one precision--coverage curve.
+\todds\ is also faster: about $1$\,s against $3$\,s for $2{,}000$ documents and $14$\,s against $25$\,s for $18{,}000$ (two CPU cores, embeddings excluded).
+We discuss limitations openly: short texts, run-to-run variance of the selected
+hierarchy, and the sensitivity of LLM-judged precision to how a topic is presented.
+\end{abstract}
+
+\section{Introduction}
+
+Neural topic modelling is now dominated by a simple recipe: embed the documents with a
+pre-trained encoder, cluster the embeddings, and describe each cluster with a few
+words~\cite{angelov2020top2vec,grootendorst2022bertopic}. BERTopic, the most widely used
+instance, reduces the embeddings with UMAP~\cite{mcinnes2018umap}, clusters them with
+HDBSCAN~\cite{campello2013hdbscan,mcinnes2017hdbscan} and extracts keywords with a
+class-based TF--IDF. Three practical weaknesses are well known to practitioners:
+(a)~a large share of the corpus ends up in the outlier class; (b)~keywords are frequent
+words of the cluster, not necessarily words that occur together; (c)~within a topic, the
+user has no reliable indication of which documents really belong to it, although the
+tail of a topic often contains unrelated documents.
+
+\todds\ addresses these three points with graph tools only:
+\begin{itemize}
+\item a \textbf{hierarchical, stability-based selection of topics} on a document graph.
+We sweep the resolution $\gamma$ of the Constant Potts Model
+(CPM)~\cite{traag2011cpm} optimised by Leiden~\cite{traag2019leiden}; since a CPM
+community survives only while its internal density exceeds $\gamma$, the sweep is a
+density filtration in which weakly attached documents progressively fall out. We
+condense the resulting tree and select clusters by excess of mass, transposing the
+HDBSCAN machinery from a single-linkage tree in a metric space to a community
+hierarchy in a graph (Section~\ref{sec:hier});
+\item \textbf{keywords that are specific and coherent}: candidates are ranked by a
+KL-type specificity and greedily re-ranked by their NPMI with the keywords already
+selected (Section~\ref{sec:kw});
+\item a \textbf{membership score} for every document, which combines the cosine to the
+topic centroid with a personalised PageRank on the bipartite document--word graph,
+and which we validate against an LLM judge (Sections~\ref{sec:member}, \ref{sec:membereval}).
+\end{itemize}
+The method has no dimensionality reduction step and no number of topics to choose.
+Code, benchmark harness and raw results are available at \todo{repository URL}.
+
+\section{Related work}
+
+\paragraph{Topic models.} Probabilistic models such as LDA~\cite{blei2003lda} infer
+topics as word distributions. Embedding-based methods cluster document
+embeddings: Top2Vec~\cite{angelov2020top2vec} and
+BERTopic~\cite{grootendorst2022bertopic} use UMAP and HDBSCAN. \todo{position w.r.t.\
+CTM / ETM / FASTopic / TopicGPT; graph-based topic models built on word co-occurrence
+networks and community detection.}
+
+\paragraph{Community detection and hierarchies.} Louvain~\cite{blondel2008louvain} and
+Leiden~\cite{traag2019leiden} optimise modularity or the CPM~\cite{traag2011cpm}; the
+latter is free of the resolution limit and its resolution parameter has a direct
+interpretation as a density threshold. Scanning the resolution to obtain multi-scale
+structure is classical \todo{cite resolution profiles / multiresolution community
+detection, e.g.\ Reichardt \& Bornholdt 2006, Lambiotte et al.\ (stability)}; our
+contribution is to couple this scan with the condensed-tree and excess-of-mass
+selection of HDBSCAN~\cite{campello2013hdbscan}, including a GLOSH-like
+per-point persistence~\cite{campello2015glosh}.
+
+\paragraph{Evaluation.} Coherence measures such as
+NPMI~\cite{bouma2009npmi,lau2014machine,roder2015coherence} correlate imperfectly with
+human judgement~\cite{hoyle2021broken}; LLMs have been proposed as
+evaluators~\cite{stammbach2023revisiting}. We use an LLM judge for the question we
+care about: \emph{does this document belong to the topic it was assigned to?}
+
+\section{Method}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[node distance=5mm and 7mm, every node/.style={font=\footnotesize},
+  box/.style={draw, rounded corners, align=center, minimum height=9mm, inner sep=3pt},
+  >={Stealth[length=2mm]}]
+\node[box] (txt) {documents};
+\node[box, right=of txt] (emb) {embeddings $X$};
+\node[box, below=of emb] (bow) {BM25 document--word\\ matrix $B$, co-occurrences $C$};
+\node[box, right=of emb] (knn) {document $k$NN graph\\ (semantic + lexical)};
+\node[box, right=of knn] (fil) {Leiden--CPM\\ resolution filtration};
+\node[box, below=of fil] (sel) {condensed tree,\\ stability selection};
+\node[box, below=of knn] (kw) {keywords:\\ specificity $\times$ NPMI};
+\node[box, below=of kw] (mem) {membership:\\ PPR share $\oplus$ confidence};
+\draw[->] (txt) -- (emb); \draw[->] (txt) |- (bow); \draw[->] (emb) -- (knn);
+\draw[->] (bow) -- (knn); \draw[->] (knn) -- (fil); \draw[->] (fil) -- (sel);
+\draw[->] (sel) -- (kw); \draw[->] (bow) -- (kw); \draw[->] (kw) -- (mem);
+\draw[->] (bow) |- (mem);
+\end{tikzpicture}
+\caption{The \todds\ pipeline (hierarchical mode).}\label{fig:pipeline}
+\end{figure}
+
+\subsection{Notation and inputs}
+Let $\mathcal D=\{d_1,\dots,d_n\}$ be the corpus. Documents are embedded by any sentence
+encoder into unit vectors $x_i\in\mathbb R^p$ (rows of $X$). Independently, documents
+are tokenised (lower-casing, removal of URLs, e-mails and stop words; tokens of fewer
+than three letters dropped; no stemming) and the vocabulary $\mathcal V$ keeps the
+words whose document frequency lies in $[3,\,0.3n]$ (at most $20{,}000$ words). From the
+token sequences we build:
+\begin{itemize}
+\item the BM25 document--word matrix $B\in\mathbb R^{n\times|\mathcal V|}$,
+$B_{iw}=\mathrm{idf}(w)\,\frac{\mathrm{tf}_{iw}(k_1+1)}{\mathrm{tf}_{iw}+k_1(1-b+b\,|d_i|/\overline{|d|})}$,
+$\mathrm{idf}(w)=\log\bigl(1+\frac{n-\mathrm{df}_w+0.5}{\mathrm{df}_w+0.5}\bigr)$,
+with $k_1=1.5$, $b=0.75$;
+\item the sliding-window co-occurrence counts $C_{uv}$: number of position pairs at
+distance at most $20$ tokens, within a document, carrying words $u\neq v$.
+\end{itemize}
+
+\subsection{Document graph}
+Documents are connected by a similarity that mixes semantics and vocabulary,
+\begin{equation}
+s_{ij}=(1-\omega)\,x_i^\top x_j+\omega\,\hat b_i^\top \hat b_j ,\qquad \omega=0.5,
+\end{equation}
+where $\hat b_i$ is the $\ell_2$-normalised row of $B$. Each document keeps its $k=30$
+most similar neighbours; the graph $A$ is symmetrised by taking the maximum and negative
+weights are clipped to zero.
+
+\paragraph{Shared-neighbour sharpening for short documents.} Short texts have compressed
+similarities: the filtration then sheds almost no document and topics come out too
+broad. When the median document has fewer than $50$ distinct vocabulary words, each edge
+is multiplied by the Jaccard overlap of the two neighbour lists,
+$A_{ij}\leftarrow A_{ij}\,\frac{|N_i\cap N_j|}{|N_i\cup N_j|}$, which weakens edges towards
+documents that are ``neighbours of everyone'' and restores density contrasts
+(Section~\ref{sec:abl}).
+
+\subsection{Resolution filtration and stability selection}\label{sec:hier}
+\paragraph{CPM as a density level.} For a partition $\sigma$ the CPM quality is
+$Q_\gamma(\sigma)=\sum_{c}\bigl[w(c)-\gamma\binom{|c|}{2}\bigr]$, where $w(c)$ is the total
+internal weight of community $c$. A community is worth keeping only if its internal
+density exceeds $\gamma$, and a subset is split off when its density of connection to
+the rest falls below $\gamma$. Increasing $\gamma$ therefore plays the role of
+decreasing the distance threshold in single linkage. Unlike modularity, there is no
+global null model; with modularity we observed that clusters split into large blocks
+without ever shedding points, and that the subsequent excess-of-mass selection kept a
+handful of huge mixed clusters (9 topics and ARI $0.14$ on 20~Newsgroups, against
+ARI $0.42$ with CPM).
+
+\paragraph{Filtration.} Let $\gamma_{\min}=\tfrac12\,\frac{\sum_{ij}A_{ij}}{n(n-1)}$ (half the
+global density: essentially one community per connected component) and
+$\gamma_{\max}=\max_{ij}A_{ij}$ (all singletons); both are read from the graph, which makes
+the procedure independent of the similarity scale of the encoder. We use $T=45$
+levels $\gamma_1<\dots<\gamma_T$, equally spaced in $\lambda=\log\gamma$.
+Starting from the connected components, at each level every live cluster $c$ is
+re-partitioned by Leiden--CPM \emph{on its own induced subgraph} at resolution
+$\gamma_t$; clusters are therefore nested by construction. With $m$ the minimum topic
+size ($m=\max(10,\,n/200)$: a topic is at least $0.5\%$ of the corpus):
+\begin{itemize}
+\item parts of size $<m$ are documents \emph{falling out} of $c$ at $\lambda_t$;
+\item if at least two parts have size $\ge m$, $c$ \emph{dies} at $\lambda_t$ and these parts are
+its children, born at $\lambda_t$;
+\item if exactly one part has size $\ge m$, $c$ continues with that part.
+\end{itemize}
+This yields a condensed tree in the sense of~\cite{campello2013hdbscan}. We use the
+Leiden implementation of \texttt{igraph}, which reaches the same CPM quality as
+\texttt{leidenalg} (within $0.3\%$) ten to fifteen times faster. Each call is repeated
+five times and the partition of highest quality is kept, which makes the tree much less
+sensitive to poor local optima (Section~\ref{sec:limits}).
+
+\paragraph{Stability and selection.} For a cluster $c$ born at $\lambda_{\mathrm{birth}}(c)$,
+let $\lambda_c(x)$ be the level at which document $x$ leaves $c$ (it falls out, or $c$ dies). The stability is
+\begin{equation}
+S(c)=\sum_{x\in c}\bigl(\lambda_c(x)-\lambda_{\mathrm{birth}}(c)\bigr).
+\end{equation}
+Processing the tree bottom-up, a cluster is selected if $S(c)\ge\sum_{c'\in\mathrm{sel}(c)}S(c')$,
+the sum running over the clusters currently selected among its descendants; otherwise
+the descendants are kept (excess of mass). The root is never selected. Documents of a
+selected cluster form a topic; documents that fell out of a non-selected ancestor are
+outliers. Each document also receives a \emph{persistence}
+$\pi(x)=\frac{\lambda^\star(x)-\lambda_{\mathrm{birth}}(c)}{\max_{y\in c}\lambda^\star(y)-\lambda_{\mathrm{birth}}(c)}\in[0,1]$,
+with $\lambda^\star(x)$ the level at which $x$ finally leaves the subtree of $c$
+(the analogue of GLOSH~\cite{campello2015glosh}).
+
+\paragraph{Agglomerative variant (negative result).} Building the same tree bottom-up
+(one Leiden--CPM pass at $\gamma_{\max}$, then alternately aggregating communities and
+lowering $\gamma$) is tempting but was both slower and worse in our experiments: for
+many high-$\gamma$ levels nothing merges, so Leiden keeps running on the full graph
+($130$\,s vs.\ $53$\,s on $18{,}331$ documents), and merges are irrevocable (ARI $0.39$
+vs.\ $0.42$ on 20~Newsgroups; $847$ selected topics on the full corpus).
+
+\subsection{Keywords: specificity and coherence}\label{sec:kw}
+For a topic $t$ with document set $D_t$, let $p(w\mid t)$ be the fraction of documents
+of $D_t$ containing $w$ and $p(w)$ the same fraction in the corpus. The specificity
+\begin{equation}
+s(w,t)=p(w\mid t)\,\log\frac{p(w\mid t)}{p(w)}
+\end{equation}
+is the contribution of $w$ to the KL divergence between topic and corpus. The $100$ most
+specific words are candidates. Keywords are then selected greedily: $w_1$ is the most
+specific candidate and
+\begin{equation}
+w_{j+1}=\argmax_{w}\;\frac{s(w,t)}{\max_{w'}s(w',t)}+\beta\,\frac1j\sum_{i\le j}\npmi(w,w_i),\qquad\beta=2,
+\end{equation}
+with $\npmi(u,v)=\log\frac{p_{uv}}{p_up_v}\big/(-\log p_{uv})$ computed from the window
+counts $C$ ($p_{uv}=C_{uv}/N$, $p_u=\mathrm{tf}_u/N$, $N$ the number of tokens). Topics are
+processed by decreasing size and a word already used by a larger topic is reused only
+if fewer than ten fresh candidates remain, which yields a keyword diversity of $1$ in all
+our experiments. Note that the coherence term uses the window of the graph ($20$), not
+that of the evaluation metric ($10$).
+
+\subsection{Document membership}\label{sec:member}
+Three views are combined, each giving a score of document $d$ for every topic $t$.
+\emph{(i) Embedding}: $c_t(d)=x_d^\top\mu_t$, with $\mu_t$ the normalised centroid of topic
+$t$. \emph{(ii) Word graph}: on the bipartite document--word graph weighted by $B$, a
+personalised PageRank~\cite{page1999pagerank,haveliwala2002topic}
+$r_t=\alpha e_t+(1-\alpha)P^\top r_t$ ($\alpha=0.15$, $12$ power iterations, which give the same
+ranking as $40$: Spearman $0.9997$), where $P$ is the row-normalised adjacency and $e_t$ is
+uniform on the ten keywords of $t$; the share
+$\rho_t(d)=r_t(d)/\sum_{t'}r_{t'}(d)$ measures whether the graph routes $d$ to the vocabulary
+of $t$ rather than to another topic's. \emph{(iii) Document graph}: the share $\nu_t(d)$ of
+the neighbours of $d$ in $A$ that belong to $t$.
+
+The \emph{membership score} is the rank average of the three scores for the assigned
+topic, $m(d)=\frac{1}{3n_{\mathrm{in}}}\bigl[\operatorname{rank}c_{t(d)}(d)+\operatorname{rank}\rho_{t(d)}(d)+\operatorname{rank}\nu_{t(d)}(d)\bigr]\in(0,1]$,
+over the $n_{\mathrm{in}}$ assigned documents; it is free of scale assumptions and of
+fitted weights. Documents inside a topic are listed by decreasing $m$.
+
+\paragraph{Adaptive membership filter.} A fixed quantile of $m$ is an arbitrary coverage
+choice. The default filter is a significance test against \emph{outsiders}. For a view
+$M\in\{c,\rho,\nu\}$ let
+\begin{equation}
+p_M(d)=\frac{1+\#\{(d',t'):\ d'\notin t',\ M_{t'}(d')\ge M_{t(d)}(d)\}}{1+\#\{(d',t'):\ d'\notin t'\}}
+\end{equation}
+be the fraction of all (document, other topic) pairs that look at least as attached as
+$d$ is to its own topic. A document is kept if
+$\bigl(p_c\,p_\rho\,p_\nu\bigr)^{1/3}\le\alpha$, with $\alpha=0.007$ by default; topics that
+fall below the minimum size are dissolved. The discard rate is not fixed: it is small
+when topics are well separated and large when they overlap
+(Section~\ref{sec:res-auto}). Pooling the reference over topics, rather than testing
+each topic against its own outsiders, lets a weak topic be thinned as a whole.
+\todds\cov\ below denotes the unfiltered model thresholded on $m$ to BERTopic's coverage,
+for comparison at equal coverage.
+
+\subsection{Flat mode}
+When a number of topics $K$ is imposed, \todds\ uses a different route (kept from
+earlier versions): Leiden on the joint document--word graph yields micro-topics, which
+are merged into $K$ groups by spectral clustering of a similarity averaging keyword
+embeddings and centroids; documents are then assigned by spherical $k$-means on
+embeddings smoothed over the document graph ($Z\leftarrow(1-a)X+aPZ$), with the $5\%$
+least confident documents set aside. \todo{decide whether the paper presents this mode
+or only uses it as the ``oracle-$K$'' variant.}
+
+\subsection{Complexity and implementation}
+The document graph costs $O(n^2p)$ by blocked brute force, run on threads (an
+approximate nearest-neighbour index is used above $30{,}000$ documents). The filtration
+performs Leiden runs whose total size is $n$ times the number of levels a document
+spends in a live cluster; it is the dominant cost (most of the $14$\,s on the full
+20~Newsgroups corpus). Window co-occurrence counts are never materialised: the NPMI of
+the $50$ candidate words of a topic is computed on demand from an inverted index of the
+token stream. PageRank is a sparse--dense product per iteration, run in single precision.
+
+\section{Experimental setup}
+
+\paragraph{Corpora.} Seven labelled corpora in four languages (Table~\ref{tab:data}).
+For each corpus and each of three seeds we sample $2{,}000$ documents; documents are
+truncated to $3{,}000$ characters for all systems. For MLSUM we keep the ten most
+frequent sections.
+
+\begin{table}[t]\centering\small
+\begin{tabular}{llrl}
+\toprule
+corpus & language & classes & content\\
+\midrule
+20~Newsgroups~\cite{lang1995newsweeder} & en & 20 & forum posts (headers, quotes removed)\\
+AG~News~\cite{zhang2015character} & en & 4 & short news items\\
+BBC~News~\cite{greene2006bbc} & en & 5 & news articles\\
+DBpedia-14~\cite{zhang2015character} & en & 14 & encyclopedia abstracts\\
+10kGNAD~\cite{schabus2017gnad} & de & 9 & news articles\\
+MLSUM-fr~\cite{scialom2020mlsum} & fr & 10 & news articles (\emph{Le Monde})\\
+MLSUM-es~\cite{scialom2020mlsum} & es & 10 & news articles (\emph{El Pa\'is})\\
+\bottomrule
+\end{tabular}
+\caption{Corpora ($2{,}000$ sampled documents $\times$ 3 seeds each).}\label{tab:data}
+\end{table}
+
+\paragraph{Systems.} All systems receive the same document embeddings
+(OpenAI \texttt{text-embedding-3-large}, 512 dimensions) and the same stop-word lists.
+\emph{\todds}: default configuration (hierarchical mode, adaptive filter $\alpha=0.02$).
+\emph{\todds-nofilter}: the same without the filter. \emph{BERTopic}: default
+configuration (UMAP, HDBSCAN, c-TF--IDF) with stop words removed.
+\emph{\todds\cov}: \todds-nofilter thresholded on its membership score so that it leaves exactly
+as many outliers as BERTopic on the same sample.
+Three systems receive the number $K$ of gold classes: \emph{\todds-$K$} (flat mode),
+\emph{BERTopic-$k$-means} (BERTopic with $k$-means in place of HDBSCAN) and
+\emph{LDA}~\cite{blei2003lda} (scikit-learn). \todo{add Top2Vec, CTM/FASTopic and a
+second embedding model (multilingual open model).}
+
+\paragraph{Metrics.} \emph{Keywords}: NPMI coherence (boolean sliding window of 10
+tokens, top-10 words; our implementation reproduces gensim's \texttt{c\_npmi} exactly)
+and diversity (fraction of distinct words among all top-10 lists).
+\emph{Partition}: outlier ratio; ARI and NMI against gold classes, outliers counted as
+one cluster; homogeneity computed on assigned documents.
+\emph{Assignment precision}: for each run, $150$ assigned documents drawn uniformly are
+shown to an LLM judge (Claude Haiku~5.5, temperature 0) together with the topic
+keywords and the three documents closest to the topic centroid (same rule for every
+system); the judge answers whether the document belongs to the topic. We report the
+fraction of positive verdicts (\emph{precision}) and precision $\times$ coverage
+(\emph{pure documents}, as a fraction of the corpus). On a subset of $581$ documents a
+second judge (Gemini~3.7 Flash) agrees with the first on $87\%$ of the verdicts.
+
+\section{Results}
+
+\subsection{Without a prescribed number of topics}\label{sec:res-auto}
+
+\begin{table}[t]\centering\small
+\begin{tabular}{lrrrrrrrrr}
+\toprule
+ & topics & outliers & LLM prec. & pure docs & NPMI & divers. & homog. & ARI & NMI\\
+\midrule
+\todds\ (default) & 37.8 & 0.199 & 0.743 & 0.599 & \textbf{0.202} & \textbf{1.000} & 0.778 & 0.242 & 0.512\\
+\todds-nofilter & 41.0 & \textbf{0.063} & 0.691 & \textbf{0.648} & 0.185 & \textbf{1.000} & 0.733 & \textbf{0.311} & \textbf{0.532}\\
+\todds\cov & 41.0 & 0.212 & \textbf{0.785} & 0.620 & 0.185 & \textbf{1.000} & \textbf{0.784} & 0.237 & 0.506\\
+BERTopic & 39.0 & 0.212 & 0.745 & 0.590 & 0.143 & 0.886 & 0.752 & 0.222 & 0.496\\
+\bottomrule
+\end{tabular}
+\caption{Means over 7 corpora $\times$ 3 seeds. \todds\cov\ is \todds-nofilter thresholded
+on its membership score to BERTopic's coverage. ARI/NMI count outliers as one cluster.}
+\label{tab:main}
+\end{table}
+
+\begin{table}[t]\centering\small
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{l|rrr|rrrr|rr|rr}
+\toprule
+ & \multicolumn{3}{c|}{outliers} & \multicolumn{4}{c|}{LLM precision} & \multicolumn{2}{c|}{NPMI} & \multicolumn{2}{c}{ARI}\\
+corpus & \todds & no-f. & BT & \todds & no-f. & \cov & BT & \todds & BT & no-f. & BT\\
+\midrule
+20~Newsgroups & 0.293 & 0.082 & 0.202 & 0.764 & 0.720 & \textbf{0.797} & 0.700 & \textbf{0.130} & 0.053 & \textbf{0.445} & 0.311\\
+AG~News & 0.206 & 0.086 & 0.280 & 0.756 & 0.716 & \textbf{0.839} & 0.798 & \textbf{0.175} & 0.100 & \textbf{0.099} & 0.072\\
+BBC~News & 0.104 & 0.038 & 0.166 & 0.789 & 0.740 & \textbf{0.829} & 0.762 & \textbf{0.259} & 0.198 & \textbf{0.386} & 0.311\\
+DBpedia-14 & 0.117 & 0.051 & 0.088 & 0.880 & 0.829 & 0.847 & \textbf{0.889} & \textbf{0.248} & 0.246 & \textbf{0.571} & 0.518\\
+10kGNAD (de) & 0.267 & 0.074 & 0.270 & 0.582 & 0.553 & \textbf{0.679} & 0.644 & \textbf{0.193} & 0.115 & \textbf{0.288} & 0.155\\
+MLSUM-fr & 0.187 & 0.065 & 0.247 & 0.702 & 0.629 & \textbf{0.753} & 0.687 & \textbf{0.197} & 0.154 & \textbf{0.153} & 0.073\\
+MLSUM-es & 0.218 & 0.045 & 0.234 & 0.729 & 0.653 & \textbf{0.751} & 0.736 & \textbf{0.211} & 0.135 & \textbf{0.238} & 0.112\\
+\bottomrule
+\end{tabular}
+\caption{Per-corpus results (means over 3 seeds; BT = BERTopic, no-f.\ = \todds-nofilter).
+Each precision is estimated on $450$ verdicts or fewer; the 95\,\% half-width is about
+$\pm0.04$, so differences below that size are not significant per corpus.}
+\label{tab:percorpus}
+\end{table}
+
+Tables~\ref{tab:main} and~\ref{tab:percorpus} give the main results.
+
+\paragraph{Keywords.} \todds\ has the highest NPMI on all seven corpora (by a hair on
+DBpedia-14) and a diversity of 1 by construction.
+
+\paragraph{Coverage and agreement with gold classes.} Without filter, \todds\ leaves
+$6\%$ of the documents unassigned against $21\%$ for BERTopic, and its ARI and NMI are
+higher on every corpus. Both systems find more topics than there are gold classes
+(about 50 on AG~News, which has 4), so ARI mostly reflects the treatment of outliers
+and should be read together with homogeneity.
+
+\paragraph{Assignment precision.} Without filter, BERTopic's assignments are more often
+judged correct ($0.745$ vs.\ $0.691$): it achieves this by not assigning one document in
+five. With the default adaptive filter, \todds\ reaches $0.743$ with $19.9\%$ of outliers,
+i.e.\ BERTopic's precision at slightly better coverage: ahead on three corpora
+(20~Newsgroups, BBC~News, MLSUM-fr), behind on four, of which two by less than $0.01$
+(DBpedia-14, MLSUM-es) and one clearly (10kGNAD, $0.58$ vs.\ $0.64$).
+The filter adapts as intended: it removes $7$ points of coverage on BBC~News and
+DBpedia-14, whose topics are well separated, against $21$ on 20~Newsgroups and
+$19$ on 10kGNAD, where judged precision without filter is lowest.
+
+\paragraph{One precision--coverage curve.} Using the verdicts of the unfiltered runs
+($3{,}150$ documents), we compared many filters: quantiles of $m$, per-topic and pooled
+significance tests, majority votes of the three views, removal of whole topics. Averaged
+over corpora, all document-level rules give the same judged precision at the same
+coverage: $0.76$, $0.77$, $0.79$ and $0.80$ when $10$, $14$, $17$ and $20\%$ of the assigned
+documents are dropped; removing whole low-quality topics is worse ($0.73$ at $15\%$).
+The significance level is therefore a coverage choice, and what improves the curve is
+the score: the third view raises its AUC from $0.825$ to $0.846$ on these verdicts
+($0.848$ on the independent verdicts of the final runs), i.e.\ about $+0.01$ precision at
+equal coverage. On the kept documents these offline estimates ($0.77$ for the default
+filter, $0.785$ for \todds\cov) are higher than the precision measured by judging the
+filtered model afresh ($0.743$); a paired re-judgement with the keywords of either model
+shows no presentation effect ($0.765$ vs.\ $0.771$), so the gap is sampling noise of the
+order of $\pm0.02$ on the seven-corpus mean, which also applies to BERTopic's figure.
+
+\paragraph{Earlier census on 20~Newsgroups.} In a separate experiment on 20~Newsgroups
+(untruncated documents, three other samples, one Leiden run per level) where \emph{all}
+assigned documents were judged ($\approx 10{,}000$ verdicts), \todds\cov\ reached $0.791$
+against $0.697$ for BERTopic; on the benchmark samples the corresponding figures are
+$0.797$ and $0.700$.
+
+\subsection{With the number of gold classes}
+
+\begin{table}[t]\centering\small
+\begin{tabular}{lrrrrrrrr}
+\toprule
+ & outliers & LLM prec. & pure docs & NPMI & divers. & homog. & ARI & NMI\\
+\midrule
+\todds-$K$ & 0.050 & \textbf{0.549} & 0.521 & \textbf{0.190} & \textbf{1.000} & \textbf{0.632} & \textbf{0.514} & 0.607\\
+BERTopic-$k$-means & 0.000 & 0.528 & \textbf{0.528} & 0.107 & 0.823 & 0.603 & 0.504 & \textbf{0.609}\\
+LDA & 0.000 & 0.378 & 0.378 & 0.044 & 0.822 & 0.363 & 0.292 & 0.366\\
+\bottomrule
+\end{tabular}
+\caption{Systems given the number $K$ of gold classes (means over 7 corpora $\times$ 3 seeds).}
+\label{tab:oracle}
+\end{table}
+
+When $K$ is given (Table~\ref{tab:oracle}), partition quality is equivalent to
+$k$-means on the embeddings (ARI $0.514$ vs.\ $0.504$; better on 4 corpora out of 7), while
+keywords are markedly more coherent (NPMI $0.190$ vs.\ $0.107$); judged precision is
+slightly higher ($0.549$ vs.\ $0.528$). Judged precision is low for all systems in this regime
+because coarse topics are described by ten keywords and three documents only.
+
+\subsection{Does the membership score identify the documents that belong?}\label{sec:membereval}
+
+\begin{table}[t]\centering\small
+\begin{tabular}{lrrr}
+\toprule
+corpus & confidence $c$ & PageRank share $\rho$ & membership $m$\\
+\midrule
+20~Newsgroups & 0.745 & 0.725 & \textbf{0.779}\\
+AG~News & 0.836 & 0.791 & \textbf{0.874}\\
+BBC~News & 0.757 & \textbf{0.848} & 0.843\\
+DBpedia-14 & \textbf{0.837} & 0.708 & 0.818\\
+10kGNAD & 0.795 & 0.748 & \textbf{0.832}\\
+MLSUM-fr & 0.714 & \textbf{0.875} & 0.845\\
+MLSUM-es & 0.743 & 0.797 & \textbf{0.829}\\
+\midrule
+mean & 0.775 & 0.784 & \textbf{0.831}\\
+\bottomrule
+\end{tabular}
+\caption{ROC AUC of each signal against the LLM verdict (seed 0, 150 judged documents
+per corpus).}\label{tab:auc}
+\end{table}
+
+Table~\ref{tab:auc} (computed with the first two views, on an earlier set of runs) shows
+that the embedding and word-graph views are complementary: the graph signal
+is stronger on long news articles, the embedding signal on short texts, and their rank
+average is the best or close to the best everywhere (mean AUC $0.831$). On
+20~Newsgroups, with a census of $1{,}917$ judged documents, the AUC is $0.80$ and
+keeping the top $90/80/70/60\,\%$ of the corpus raises precision from $0.64$ to
+$0.67/0.72/0.76/0.80$. By contrast, the global eigenvector centrality of the document in
+the co-occurrence graph, used in an earlier version of the system, is uninformative
+(AUC $0.53$): it measures how central a document is in the corpus, not whether it
+belongs to its topic. The topological persistence $\pi$ reaches $0.76$ on
+20~Newsgroups and adds little to $m$ ($0.81$ combined).
+
+\subsection{Ablations}\label{sec:abl}
+
+\begin{table}[t]\centering\small
+\begin{tabular}{rrrrrrr}
+\toprule
+$\omega$ & $k$ & topics & outliers & ARI & NMI & homog.\\
+\midrule
+0 & 30 & 34.0 & 0.056 & 0.331 & 0.539 & 0.711\\
+0.25 & 30 & 36.4 & 0.049 & 0.324 & 0.539 & 0.715\\
+0.5 & 30 & 36.1 & 0.052 & 0.346 & 0.545 & 0.718\\
+0.75 & 30 & 39.3 & 0.068 & 0.306 & 0.524 & 0.708\\
+0.5 & 15 & 51.6 & 0.049 & 0.258 & 0.517 & 0.732\\
+0.5 & 50 & 29.6 & 0.063 & 0.368 & 0.551 & 0.709\\
+\bottomrule
+\end{tabular}
+\caption{Sensitivity to the lexical weight $\omega$ and to the number of neighbours $k$
+(means over the 7 corpora, seed 0).}\label{tab:abl}
+\end{table}
+
+\paragraph{Document graph (Table~\ref{tab:abl}).} The lexical weight has no measurable
+effect between $0$ and $0.5$: in hierarchical mode the partition is essentially driven
+by the embeddings, and the co-occurrence graph contributes through keywords and
+membership. $k$ acts as a granularity knob (fewer neighbours, more and purer topics).
+
+\paragraph{Short documents.} On the three corpora with short documents, shared-neighbour
+sharpening raised judged precision (with filter, in the runs made at the time) from $0.800$ to $0.829$ on
+20~Newsgroups, from $0.762$ to $0.809$ on AG~News and from $0.836$ to $0.847$ on
+DBpedia-14 (from $0.767$ to $0.840$ without filter), with more and finer topics
+($25\to40$ on DBpedia-14) and therefore a lower ARI there ($0.68\to0.57$) and a lower NPMI
+($0.248\to0.227$). On the four long-document corpora it brought no consistent gain
+($+0.05$, $+0.01$, $-0.02$, $-0.03$) and is not applied. The length threshold was set after
+seeing these results. Two other ideas for short texts failed: letting the PageRank walk
+through document--document edges (membership AUC $0.827\to0.826$ and below for any share
+of the walk), and fewer neighbours ($k=15$: no precision gain, lower NPMI).
+
+\paragraph{Word--word edges.} Adding embedding-similarity edges between words (an
+option of the flat mode) leaves the membership AUC unchanged on all corpora ($0.831$)
+while embedding the vocabulary accounted for about $60\%$ of the run time; it is
+disabled in hierarchical mode. Removing word--word edges altogether (pure bipartite
+PageRank) gives $0.835$. The bipartite graph is therefore used in hierarchical mode.
+
+\paragraph{Run time.} On two CPU cores, excluding document embedding, \todds\ takes
+$0.6$--$1.3$\,s per $2{,}000$-document corpus (mean $1.0$\,s) against $3.0$\,s for BERTopic
+once UMAP is compiled ($8.6$\,s on average in the benchmark, which includes just-in-time
+compilation in some runs). The first implementation took $11$\,s; the gains
+come from \texttt{igraph}'s Leiden ($\times 13$), on-demand co-occurrence counts,
+$12$ instead of $40$ PageRank iterations and threaded sparse products. Two ideas did
+not help: skipping grid levels for unchanged clusters (identical trees, slower, since
+documents fall out at almost every level) and a bottom-up construction of the tree.
+
+\subsection{A larger corpus}
+
+\begin{table}[t]\centering\small
+\begin{tabular}{lrrrrrrrr}
+\toprule
+ & time & topics & outliers & LLM prec. & NPMI & ARI & NMI & homog.\\
+\midrule
+\todds\ (default) & \textbf{14.1\,s} & 41 & 0.208 & 0.780 & \textbf{0.262} & 0.282 & 0.583 & 0.767\\
+\todds-nofilter & 14.1\,s & 52 & \textbf{0.049} & 0.697 & 0.255 & \textbf{0.440} & \textbf{0.603} & 0.706\\
+\todds, $m=10$ & 18.4\,s & 384 & 0.201 & 0.790 & 0.102 & 0.076 & 0.498 & 0.826\\
+BERTopic (default, $m=10$) & 24.7\,s & 250 & 0.352 & \textbf{0.847} & 0.126 & 0.079 & 0.486 & \textbf{0.835}\\
+BERTopic, $m=90$ & 24.4\,s & 17 & 0.099 & 0.667 & 0.164 & 0.273 & 0.596 & 0.569\\
+\bottomrule
+\end{tabular}
+\caption{Full 20~Newsgroups corpus ($18{,}129$ documents, 20 classes), one run each;
+$300$ judged documents per run (95\,\% half-width $\approx\pm0.05$). $m$ is the minimum topic size.}
+\label{tab:big}
+\end{table}
+
+On the full 20~Newsgroups corpus (Table~\ref{tab:big}) a fixed minimum topic size of $10$
+yields several hundred topics for both systems, which no reader can use. With the
+corpus-proportional minimum ($m=n/200=90$) \todds\ returns $41$ topics in $14$\,s against
+$25$\,s, with twice the keyword coherence of BERTopic and $21\%$ of outliers against
+$35\%$; its assignments are judged somewhat less precise than those of BERTopic's $250$
+fine topics ($0.78$ vs.\ $0.85$, half-width $0.05$), and more precise than those of BERTopic
+given the same minimum size ($17$ topics of low homogeneity, $0.67$). Three seeds give
+partitions whose mean pairwise ARI is $0.93$ (without filter; $0.70$ with $m=10$).
+
+\section{Limitations}\label{sec:limits}
+\begin{itemize}
+\item \textbf{Variance of the hierarchy.} For a fixed graph of $2{,}000$ documents,
+five Leiden seeds give selected partitions whose mean pairwise ARI is $0.95$ on
+20~Newsgroups, $0.81$ on MLSUM-es and $0.97$ on BBC~News ($0.77$ / $0.72$ / $0.84$ without
+the five repetitions per level). BERTopic is less stable under a change of UMAP seed
+($0.49$ / $0.63$ / $0.81$ over three seeds). An edge-level consensus over five full runs
+did not help, nor did alternative selection rules (mean lifetime, leaves).
+Excess-of-mass selection still occasionally keeps a broad cluster whose keywords
+describe only a part of it.
+\item \textbf{Short, clean texts.} On DBpedia-14 BERTopic's assignments remain judged
+more precise even at equal coverage, and its keywords more coherent, despite the
+shared-neighbour sharpening.
+\item \textbf{The judge.} LLM-judged precision depends on how a topic is presented:
+on one 20~Newsgroups run, a topic made of $86\%$ of \texttt{sci.space} posts was judged
+$24\%$ precise because its three representative documents concerned a narrower subject.
+Gold classes and the judge agree on only about $71\%$ of the documents. One judge
+model was used for the benchmark; no human annotation yet. \todo{human study on a
+subset.}
+\item \textbf{Scope.} Samples of $2{,}000$ documents, one embedding model, four
+European languages, news-like corpora with one exception. The significance level
+$\alpha=0.02$ of the filter was chosen on the benchmark corpora themselves (on an earlier
+set of runs, to match the precision of a $15\%$ quantile); \todds\cov\ uses BERTopic's
+coverage, i.e.\ information from the competitor.
+\item \textbf{Scaling.} Only one corpus of $18{,}000$ documents was tested, with a single
+run per system; the rule $m=n/200$ is a convention, not a derived quantity.
+\end{itemize}
+
+\section{Conclusion}
+\todo{to be written once the benchmark is extended (larger corpora, more baselines,
+second embedding model, human evaluation).} The resolution filtration of a CPM
+community hierarchy, read with HDBSCAN's stability, gives a parameter-light topic model
+that keeps most of the corpus, produces coherent keywords and comes with a validated
+per-document membership score.
+
+\paragraph{A note on the baseline.} BERTopic's default \texttt{language="english"} deletes
+every non-ASCII character before keyword extraction; an earlier version of this benchmark
+left it on for the German, French and Spanish corpora, which lowered BERTopic's judged
+precision by $0.03$--$0.05$ there. All reported numbers use \texttt{language="multilingual"}.
+
+\paragraph{Reproducibility.} \texttt{python -m evaluation.benchmark --judge 150} runs
+the benchmark (resumable); raw per-run results are in
+\texttt{results\_benchmark.jsonl}. Total API cost of the reported experiments: about
+\$3 of LLM judging and \$3 of embeddings.
+
+% NOTE: references typed from memory -- every entry must be checked before submission.
+\begin{thebibliography}{99}\small
+\bibitem{angelov2020top2vec} D.~Angelov. Top2Vec: Distributed representations of topics. arXiv:2008.09470, 2020.
+\bibitem{blei2003lda} D.~Blei, A.~Ng, M.~Jordan. Latent Dirichlet allocation. \emph{JMLR}, 3, 2003.
+\bibitem{blondel2008louvain} V.~Blondel, J.-L.~Guillaume, R.~Lambiotte, E.~Lefebvre. Fast unfolding of communities in large networks. \emph{J.\ Stat.\ Mech.}, 2008.
+\bibitem{bouma2009npmi} G.~Bouma. Normalized (pointwise) mutual information in collocation extraction. \emph{GSCL}, 2009.
+\bibitem{campello2013hdbscan} R.~Campello, D.~Moulavi, J.~Sander. Density-based clustering based on hierarchical density estimates. \emph{PAKDD}, 2013.
+\bibitem{campello2015glosh} R.~Campello, D.~Moulavi, A.~Zimek, J.~Sander. Hierarchical density estimates for data clustering, visualization, and outlier detection. \emph{ACM TKDD}, 10(1), 2015.
+\bibitem{greene2006bbc} D.~Greene, P.~Cunningham. Practical solutions to the problem of diagonal dominance in kernel document clustering. \emph{ICML}, 2006.
+\bibitem{grootendorst2022bertopic} M.~Grootendorst. BERTopic: Neural topic modeling with a class-based TF-IDF procedure. arXiv:2203.05794, 2022.
+\bibitem{haveliwala2002topic} T.~Haveliwala. Topic-sensitive PageRank. \emph{WWW}, 2002.
+\bibitem{hoyle2021broken} A.~Hoyle, P.~Goel, A.~Hian-Cheong, D.~Peskov, J.~Boyd-Graber, P.~Resnik. Is automated topic model evaluation broken? The incoherence of coherence. \emph{NeurIPS}, 2021.
+\bibitem{lang1995newsweeder} K.~Lang. NewsWeeder: Learning to filter netnews. \emph{ICML}, 1995.
+\bibitem{lau2014machine} J.~H.~Lau, D.~Newman, T.~Baldwin. Machine reading tea leaves: Automatically evaluating topic coherence and topic model quality. \emph{EACL}, 2014.
+\bibitem{mcinnes2017hdbscan} L.~McInnes, J.~Healy, S.~Astels. hdbscan: Hierarchical density based clustering. \emph{JOSS}, 2(11), 2017.
+\bibitem{mcinnes2018umap} L.~McInnes, J.~Healy, J.~Melville. UMAP: Uniform manifold approximation and projection for dimension reduction. arXiv:1802.03426, 2018.
+\bibitem{page1999pagerank} L.~Page, S.~Brin, R.~Motwani, T.~Winograd. The PageRank citation ranking: Bringing order to the web. Stanford InfoLab, 1999.
+\bibitem{roder2015coherence} M.~R\"oder, A.~Both, A.~Hinneburg. Exploring the space of topic coherence measures. \emph{WSDM}, 2015.
+\bibitem{schabus2017gnad} D.~Schabus, M.~Skowron, M.~Trapp. One million posts: A data set of German online discussions. \emph{SIGIR}, 2017.
+\bibitem{scialom2020mlsum} T.~Scialom, P.-A.~Dray, S.~Lamprier, B.~Piwowarski, J.~Staiano. MLSUM: The multilingual summarization corpus. \emph{EMNLP}, 2020.
+\bibitem{stammbach2023revisiting} D.~Stammbach, V.~Zouhar, A.~Hoyle, M.~Sachan, E.~Ash. Revisiting automated topic model evaluation with large language models. \emph{EMNLP}, 2023.
+\bibitem{traag2011cpm} V.~Traag, P.~Van~Dooren, Y.~Nesterov. Narrow scope for resolution-limit-free community detection. \emph{Phys.\ Rev.\ E}, 84, 2011.
+\bibitem{traag2019leiden} V.~Traag, L.~Waltman, N.~J.~van~Eck. From Louvain to Leiden: guaranteeing well-connected communities. \emph{Scientific Reports}, 9, 2019.
+\bibitem{zhang2015character} X.~Zhang, J.~Zhao, Y.~LeCun. Character-level convolutional networks for text classification. \emph{NeurIPS}, 2015.
+\end{thebibliography}
+\end{document}

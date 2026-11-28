@@ -1,0 +1,21 @@
+{"dataset": "20news", "seed": 0, "out_bertopic": 0.2105, "cal33": 0.84, "out_cal33": 0.3605, "topics_cal33": 34, "est_cal33": 0.7840332594085142, "b_at_cal33": 0.76, "out_b_at_cal33": 0.3605}
+{"dataset": "agnews", "seed": 0, "out_bertopic": 0.241, "cal33": 0.776, "out_cal33": 0.3325, "topics_cal33": 53, "est_cal33": 0.8143551599953732, "b_at_cal33": 0.768, "out_b_at_cal33": 0.3325}
+{"dataset": "bbc", "seed": 0, "out_bertopic": 0.1355, "cal33": 0.826, "out_cal33": 0.143, "topics_cal33": 29, "est_cal33": 0.827743270689038, "b_at_cal33": 0.738, "out_b_at_cal33": 0.143}
+{"dataset": "dbpedia", "seed": 0, "out_bertopic": 0.0955, "cal33": 0.908, "out_cal33": 0.1745, "topics_cal33": 44, "est_cal33": 0.8810371948738179, "b_at_cal33": 0.91, "out_b_at_cal33": 0.1745}
+{"dataset": "gnad10", "seed": 0, "out_bertopic": 0.3035, "cal33": 0.748, "out_cal33": 0.253, "topics_cal33": 46, "est_cal33": 0.7995743557225207}
+{"dataset": "mlsum-fr", "seed": 0, "out_bertopic": 0.2575, "cal33": 0.738, "out_cal33": 0.1995, "topics_cal33": 47, "est_cal33": 0.8016684235446887}
+{"dataset": "mlsum-es", "seed": 0, "out_bertopic": 0.265, "cal33": 0.754, "out_cal33": 0.2225, "topics_cal33": 43, "est_cal33": 0.7956493768299908}
+{"dataset": "20news", "seed": 1, "out_bertopic": 0.1965, "cal33": 0.77, "out_cal33": 0.3785, "topics_cal33": 29, "est_cal33": 0.7535693697721145, "b_at_cal33": 0.718, "out_b_at_cal33": 0.3785}
+{"dataset": "agnews", "seed": 1, "out_bertopic": 0.304, "cal33": 0.786, "out_cal33": 0.323, "topics_cal33": 61, "est_cal33": 0.8267348098492612, "b_at_cal33": 0.77, "out_b_at_cal33": 0.323}
+{"dataset": "bbc", "seed": 1, "out_bertopic": 0.168, "cal33": 0.826, "out_cal33": 0.1445, "topics_cal33": 30, "est_cal33": 0.8261224826246554}
+{"dataset": "dbpedia", "seed": 1, "out_bertopic": 0.1195, "cal33": 0.876, "out_cal33": 0.151, "topics_cal33": 38, "est_cal33": 0.8689255834348679, "b_at_cal33": 0.858, "out_b_at_cal33": 0.151}
+{"dataset": "gnad10", "seed": 1, "out_bertopic": 0.2465, "cal33": 0.64, "out_cal33": 0.2485, "topics_cal33": 39, "est_cal33": 0.7910838500835943}
+{"dataset": "mlsum-fr", "seed": 1, "out_bertopic": 0.2545, "cal33": 0.726, "out_cal33": 0.2055, "topics_cal33": 48, "est_cal33": 0.8076544754231428}
+{"dataset": "mlsum-es", "seed": 1, "out_bertopic": 0.234, "cal33": 0.77, "out_cal33": 0.189, "topics_cal33": 32, "est_cal33": 0.7918858402450403}
+{"dataset": "20news", "seed": 2, "out_bertopic": 0.198, "cal33": 0.786, "out_cal33": 0.383, "topics_cal33": 29, "est_cal33": 0.7576937864963094, "b_at_cal33": 0.674, "out_b_at_cal33": 0.383}
+{"dataset": "agnews", "seed": 2, "out_bertopic": 0.294, "cal33": 0.772, "out_cal33": 0.3145, "topics_cal33": 51, "est_cal33": 0.8121345872139528, "b_at_cal33": 0.778, "out_b_at_cal33": 0.3145}
+{"dataset": "bbc", "seed": 2, "out_bertopic": 0.1955, "cal33": 0.794, "out_cal33": 0.1175, "topics_cal33": 26, "est_cal33": 0.8218706064863491}
+{"dataset": "dbpedia", "seed": 2, "out_bertopic": 0.0475, "cal33": 0.86, "out_cal33": 0.159, "topics_cal33": 39, "est_cal33": 0.8758317433871136, "b_at_cal33": 0.562, "out_b_at_cal33": 0.159}
+{"dataset": "gnad10", "seed": 2, "out_bertopic": 0.261, "cal33": 0.68, "out_cal33": 0.2605, "topics_cal33": 40, "est_cal33": 0.7929627856056762}
+{"dataset": "mlsum-fr", "seed": 2, "out_bertopic": 0.228, "cal33": 0.716, "out_cal33": 0.2185, "topics_cal33": 52, "est_cal33": 0.8057478568709546}
+{"dataset": "mlsum-es", "seed": 2, "out_bertopic": 0.2015, "cal33": 0.75, "out_cal33": 0.1805, "topics_cal33": 41, "est_cal33": 0.7908366866653471}
