@@ -551,7 +551,7 @@ outliers. LLM judge (aiquery/ask_jev on OpenRouter) costs ~$0.002 for ~180 sampl
 **Adamic-Adar graph reweighting** (`aa_reweight`, `aa_mode`, `aa_gamma`,
 `aa_include_docs`, `aa_community_only`, vectorized in `graph.py`): penalizes word-word
 edges mediated by hub neighbours (AA = sum 1/log(deg) over common neighbours, idea from
-`F:\research\adamicadar_graph`). Hard AA (gamma=1, applied everywhere) collapses NPMI
+an earlier prototype). Hard AA (gamma=1, applied everywhere) collapses NPMI
 (0.18 -> 0.004); the **soft variant gamma=0.3 used only for community detection**
 (`aa_community_only=True`) is the sweet spot: ARI 0.383 -> 0.428, NMI 0.573 -> 0.615,
 NPMI preserved (0.157 -> 0.147). See `results/ablation_vector.csv`.

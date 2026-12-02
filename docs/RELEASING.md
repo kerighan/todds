@@ -14,5 +14,4 @@ The name `todds` was free on PyPI on 2026-11-28 (pypi.org/project/todds returned
    `.github/workflows/publish.yml` do it by trusted publishing (declare the repository and
    the workflow on pypi.org first, and create the `pypi` environment on GitHub).
 
-Before the first upload: add `[project.urls]` (repository, issues) to `pyproject.toml` once
-the repository is public; a release on PyPI cannot be re-uploaded under the same version.
+A release on PyPI cannot be re-uploaded under the same version: try TestPyPI first.

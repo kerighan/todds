@@ -1,6 +1,7 @@
 # todds
 
-Topic modelling on a **document graph**. todds links each document to its nearest
+**T**opics **o**n **d**ense **d**ocument **s**ubgraphs: topic modelling on a document graph.
+todds links each document to its nearest
 neighbours (embedding cosine + BM25 cosine), sweeps the resolution of a Leiden-CPM
 clustering over that graph, and keeps the clusters that persist, in the manner of HDBSCAN.
 There is no dimension reduction and no number of topics to choose. Each document gets a
@@ -19,9 +20,9 @@ result.hierarchy()       # the condensed topic tree: parents are broader themes
 ## Install
 
 ```bash
-pip install -e .                       # numpy, scipy, scikit-learn, pandas, igraph, openai
-pip install -e ".[multilingual]"       # stop words beyond English
-pip install -e ".[local]"              # sentence-transformers instead of the OpenAI API
+pip install git+https://github.com/kerighan/todds.git
+pip install "todds[multilingual] @ git+https://github.com/kerighan/todds.git"   # stop words beyond English
+pip install "todds[local] @ git+https://github.com/kerighan/todds.git"          # sentence-transformers
 ```
 
 The default embedding is OpenAI `text-embedding-3-large` at 512 dimensions: set

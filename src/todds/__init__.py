@@ -1,4 +1,5 @@
-"""todds: topic detection on a document graph built from embeddings and BM25."""
+"""todds (topics on dense document subgraphs): topic modelling on a document graph built
+from embeddings and BM25."""
 
 from .embeddings import (CachedEmbedding, HashEmbedding, OpenAIEmbedding,
                          SentenceTransformerEmbedding, make_embedder)
