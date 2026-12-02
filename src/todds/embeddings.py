@@ -102,7 +102,7 @@ class OpenAIEmbedding:
                 self.total_tokens += getattr(resp.usage, "total_tokens", 0)
                 return [d.embedding for d in resp.data]
             except (openai.RateLimitError, openai.APIConnectionError,
-                    openai.APITimeoutError, openai.InternalServerError) as e:
+                    openai.APITimeoutError, openai.InternalServerError):
                 if attempt == self.max_retries - 1:
                     raise
                 time.sleep(delay)
